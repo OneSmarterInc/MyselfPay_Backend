@@ -128,6 +128,9 @@ def compare(query):
     if str(query.get('state','')).strip().upper() in ('WV','WEST VIRGINIA'):
         from chr_west_virginia import prices
         return prices(query)
+    if str(query.get('state','')).strip().upper() in ('FL','FLORIDA'):
+        from chr_florida import prices
+        return prices(query)
     if str(query.get('state','')).strip().upper() in ('TX','TEXAS'):
         from chr_texas import prices
         return prices(query)
