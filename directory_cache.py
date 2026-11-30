@@ -8,7 +8,7 @@ import time
 
 _values = OrderedDict()
 _lock = threading.RLock()
-TTL = 30
+TTL = 300
 LIMIT = 8
 
 

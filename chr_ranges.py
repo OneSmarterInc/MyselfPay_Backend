@@ -39,7 +39,7 @@ def hospital_summary(db,query,table,state,dataset):
         SELECT hospital AS hospital_name,COUNT(*) AS source_rows,
          MIN(cash_price) FILTER(WHERE cash_price>threshold) AS cash_min,MAX(cash_price) AS cash_max,
          MIN(gross_charge) FILTER(WHERE gross_charge>threshold) AS gross_min,MAX(gross_charge) AS gross_max,
-         MIN((SELECT MIN(v) FROM (VALUES(insurer_low),(insurer_high)) AS candidates(v) WHERE v>threshold)) AS insured_min,
+         MIN(LEAST(CASE WHEN insurer_low>threshold THEN insurer_low END,CASE WHEN insurer_high>threshold THEN insurer_high END)) AS insured_min,
          MAX(insurer_high) AS insured_max
         FROM source CROSS JOIN limits GROUP BY hospital
         ) SELECT * FROM summary WHERE cash_min IS NOT NULL AND gross_min IS NOT NULL AND insured_min IS NOT NULL ORDER BY hospital_name""",(pattern,pattern,*params,threshold)).fetchall()
@@ -53,11 +53,11 @@ source AS (
  CROSS JOIN inputs i WHERE h.is_shown AND x.is_shown AND x.self_pay_min IS NOT NULL AND g.exam=i.exam
 ),summary AS (
  SELECT s.ccn,s.hospital_name,s.zip5,s.city,s.latitude,s.longitude,s.price_file_url,s.price_page_url,s.exam,
- MIN((SELECT MIN(v) FROM (VALUES(s.self_pay_min),(s.self_pay_median),(s.self_pay_max)) AS c(v) WHERE v>i.threshold)) AS self_pay_min,
+ MIN(LEAST(CASE WHEN s.self_pay_min>i.threshold THEN s.self_pay_min END,CASE WHEN s.self_pay_median>i.threshold THEN s.self_pay_median END,CASE WHEN s.self_pay_max>i.threshold THEN s.self_pay_max END)) AS self_pay_min,
  MAX(s.self_pay_max) AS self_pay_max,
- MIN((SELECT MIN(v) FROM (VALUES(s.gross_min),(s.gross_median),(s.gross_max)) AS c(v) WHERE v>i.threshold)) AS gross_min,
+ MIN(LEAST(CASE WHEN s.gross_min>i.threshold THEN s.gross_min END,CASE WHEN s.gross_median>i.threshold THEN s.gross_median END,CASE WHEN s.gross_max>i.threshold THEN s.gross_max END)) AS gross_min,
  MAX(s.gross_max) AS gross_charge,
- MIN((SELECT MIN(v) FROM (VALUES(s.insured_min),(s.insured_median),(s.insured_max)) AS c(v) WHERE v>i.threshold)) AS insured_min,
+ MIN(LEAST(CASE WHEN s.insured_min>i.threshold THEN s.insured_min END,CASE WHEN s.insured_median>i.threshold THEN s.insured_median END,CASE WHEN s.insured_max>i.threshold THEN s.insured_max END)) AS insured_min,
  MAX(s.insured_max) AS insured_max,COUNT(*) AS codes_priced
  FROM source s CROSS JOIN inputs i GROUP BY s.ccn,s.hospital_name,s.zip5,s.city,s.latitude,s.longitude,s.price_file_url,s.price_page_url,s.exam
 ),located AS (

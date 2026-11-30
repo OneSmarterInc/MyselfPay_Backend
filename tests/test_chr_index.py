@@ -21,7 +21,7 @@ class CHRTests(unittest.TestCase):
    else:cursor.fetchall.return_value=[self.row(price='650',lat=39.8,lng=-84.2)]
    return cursor
   db.execute.side_effect=execute
-  with patch('chr_index.database_url',return_value='postgresql://localhost/selfpay_hospital_compare_v10'),patch('chr_index.psycopg.connect') as connect,patch('chr_index.resolve_ohio_zip',return_value=('45402','Nearest Ohio ZIP to saved city coordinates')) as resolve:
+  with patch('chr_index.database_url',return_value='postgresql://localhost/selfpay_hospital_compare_v10'),patch('postgres_store.PostgresConnection') as connect,patch('chr_index.resolve_ohio_zip',return_value=('45402','Nearest Ohio ZIP to saved city coordinates')) as resolve:
    connect.return_value.__enter__.return_value=db
    result=chr_index.compare({'zip':'45945','state':'OH','city':'Dayton','latitude':'39.75','longitude':'-84.19','mri':'400','ct':'500','threshold':'500','view':'filtered'})
   self.assertTrue(result['zip_fallback']);self.assertEqual(result['zip'],'45402');self.assertEqual(result['thresholds'],{'MRI':500,'CT':500});self.assertEqual(result['hospital_count'],1)

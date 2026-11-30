@@ -54,6 +54,19 @@ class DirectoryReadTests(unittest.TestCase):
         self.assertTrue(core.catalog_metadata(self.path)['spatial_ready'])
         self.assertEqual(core.directory_summary(self.path), {'listing_count': 2, 'state_count': 2})
 
+    def test_large_source_evidence_is_removed_before_transfer(self):
+        with core.connect(self.path) as db:
+            row=db.execute('SELECT payload FROM entries WHERE batch_id=? AND entry_key=?',(self.batch,'center')).fetchone()
+            entry=json.loads(row['payload']);entry['source_fields']={'evidence':'x'*1000000};entry['supporting_source_records']={'old':'y'*1000000}
+            db.execute('UPDATE entries SET payload=? WHERE batch_id=? AND entry_key=?',(json.dumps(entry),self.batch,'center'))
+        directory_cache.clear()
+        result=core.catalog(self.path)
+        actual=next(e for e in result['entries'] if e['booking_id']=='center')
+        self.assertEqual(actual['mri'],'$350');self.assertNotIn('source_fields',actual)
+        self.assertLess(len(json.dumps(actual)),10000)
+        with core.connect(self.path) as db:
+            self.assertIn('source_fields',json.loads(db.execute('SELECT payload FROM entries WHERE batch_id=? AND entry_key=?',(self.batch,'center')).fetchone()['payload']))
+
     def test_search_annotations_cannot_poison_cached_catalog(self):
         first = core.catalog(self.path)
         first['entries'][0]['name'] = 'mutated'
@@ -127,7 +140,7 @@ class DirectoryCompressionTests(unittest.TestCase):
         from api.middleware import DirectoryCompressionMiddleware
         body = (b'public-directory-data-' * 500)
         middleware = DirectoryCompressionMiddleware(lambda request: None)
-        for path, compressed in [('/api/search', True), ('/api/catalog', True), ('/api/booking/patient', False), ('/api/me', False), ('/admin/', False)]:
+        for path, compressed in [('/api/search', True), ('/api/chr-index', True), ('/api/center-pro/centers/1/chr-index', True), ('/api/center-pro/centers/1/profile', False), ('/api/catalog', True), ('/api/booking/patient', False), ('/api/me', False), ('/admin/', False)]:
             request = RequestFactory().get(path, HTTP_ACCEPT_ENCODING='gzip')
             response = HttpResponse(body, content_type='application/json')
             response['Cache-Control'] = 'private, no-store'

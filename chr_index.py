@@ -287,8 +287,10 @@ def compare(query):
     zip5, thresholds = parameters({**query, 'zip': '00000' if missing_zip else query.get('zip')})
     zip_basis = 'Saved center ZIP'
     target = database_url()
-    with psycopg.connect(target, connect_timeout=5, row_factory=dict_row,
-                         options='-c default_transaction_read_only=on -c statement_timeout=8000') as db:
+    from postgres_store import PostgresConnection
+    with PostgresConnection(target) as db:
+        db.execute('SET LOCAL transaction_read_only=on')
+        db.execute("SET LOCAL statement_timeout='8s'")
         if missing_zip:
             zip5, zip_basis = resolve_ohio_zip(db, query)
         center = db.execute('SELECT latitude,longitude FROM public.zip_centroid WHERE zip5=%s', (zip5,)).fetchone()

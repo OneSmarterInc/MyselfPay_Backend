@@ -7,7 +7,7 @@ from django.middleware.gzip import GZipMiddleware
 class DirectoryCompressionMiddleware(GZipMiddleware):
     """Compress large directory responses, never account/OTP/admin payloads."""
     def process_response(self, request, response):
-        if request.path in ('/api/catalog', '/api/search', '/api/directory-summary') or request.path.startswith('/api/v1/spatial-bundle/'):
+        if request.path in ('/api/catalog', '/api/search', '/api/directory-summary') or request.path.startswith('/api/v1/spatial-bundle/') or request.path=='/api/chr-index' or (request.path.startswith('/api/center-pro/centers/') and request.path.endswith('/chr-index')):
             return super().process_response(request, response)
         return response
 

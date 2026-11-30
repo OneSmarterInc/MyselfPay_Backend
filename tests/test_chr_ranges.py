@@ -16,6 +16,7 @@ class CHRRangeScreenTests(unittest.TestCase):
   self.assertNotIn("x' OR",sql);self.assertEqual(args[-1],Decimal('500'))
   self.assertIn('cash_min IS NOT NULL AND gross_min IS NOT NULL AND insured_min IS NOT NULL',sql)
   self.assertIn('MAX(cash_price) AS cash_max',sql)
+  self.assertNotIn('SELECT MIN(v)',sql);self.assertIn('MIN(LEAST(',sql)
   self.assertEqual(result['hospitals'][0]['cash_max'],'7005.83')
   self.assertEqual(result['threshold_basis'],'MRI')
  def test_all_state_summaries_share_screen(self):
