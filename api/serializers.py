@@ -63,7 +63,12 @@ class CenterProfileSerializer(serializers.Serializer):
 
 
 class CenterPriceItemSerializer(serializers.Serializer):
-    exam = serializers.ChoiceField(choices=('MRI', 'CT', 'Ultrasound', 'X-ray'))
+    exam = serializers.CharField(max_length=80)
+    def validate_exam(self,value):
+        from center_exams import clean_exam
+        import booking
+        try:return clean_exam(value)
+        except booking.BookingError as error:raise serializers.ValidationError(str(error)) from None
     amount = serializers.DecimalField(max_digits=7, decimal_places=2, min_value=1, max_value=20000)
     price_type = serializers.ChoiceField(choices=('fixed', 'from'), default='fixed')
     contrast = serializers.ChoiceField(choices=('without', 'with', 'either', 'unknown'), default='unknown')
@@ -74,7 +79,7 @@ class CenterPriceItemSerializer(serializers.Serializer):
 class CenterPriceSerializer(serializers.Serializer):
     id = serializers.CharField(max_length=100)
     consent = serializers.BooleanField()
-    prices = CenterPriceItemSerializer(many=True, allow_empty=False, max_length=10)
+    prices = CenterPriceItemSerializer(many=True, allow_empty=False, max_length=80)
 
 
 class LoginSerializer(serializers.Serializer):
