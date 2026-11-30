@@ -17,6 +17,13 @@ class Membership(models.Model):
     class Meta:
         constraints = [models.UniqueConstraint(fields=['user', 'center'], name='pro_unique_membership')]
 
+class StaffRoster(models.Model):
+    """Center-scoped staff history, separate from permission-granting membership."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    center = models.ForeignKey(Center, on_delete=models.CASCADE)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['user', 'center'], name='pro_unique_staff_roster')]
+
 class Slot(models.Model):
     center = models.ForeignKey(Center, on_delete=models.CASCADE)
     resource = models.CharField(max_length=80)

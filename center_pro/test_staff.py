@@ -47,6 +47,22 @@ class ManageStaffTests(TestCase):
         self.assertTrue(AuditEvent.objects.filter(action='access.revoked',actor=self.owner).exists())
         self.client.force_authenticate(self.staff)
         self.assertEqual(self.client.get(f'/api/center-pro/centers/{self.center.pk}/overview').status_code,404)
+    def test_removed_staff_stays_listed_and_owner_can_restore_access(self):
+        self.client.post(f'{self.url}/{self.assignment.pk}/revoke',{},format='json')
+        response=self.client.get(self.url)
+        self.assertEqual(response.data['count'],1)
+        removed=response.data['results'][0]
+        self.assertEqual(removed['email'],'staff@example.test')
+        self.assertFalse(removed['access_granted'])
+        self.assertTrue(removed['active'])
+        self.assertEqual(self.client.get(self.url,{'search':'staff@example.test'}).data['count'],1)
+        response=self.add('staff@example.test')
+        self.assertEqual(response.status_code,201,response.data)
+        self.assertTrue(response.data['access_granted'])
+        self.assertEqual(self.client.get(self.url).data['count'],1)
+        self.client.force_authenticate(self.staff)
+        self.assertEqual(self.client.get(f'/api/center-pro/centers/{self.center.pk}/overview').status_code,200)
+
     def test_staff_cannot_list_add_or_revoke_and_owner_cannot_remove_an_owner(self):
         self.client.force_authenticate(self.staff)
         self.assertEqual(self.client.get(self.url).status_code,403)
