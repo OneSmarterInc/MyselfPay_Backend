@@ -293,11 +293,14 @@ def compare(query):
         db.execute("SET LOCAL statement_timeout='8s'")
         if missing_zip:
             zip5, zip_basis = resolve_ohio_zip(db, query)
-        center = db.execute('SELECT latitude,longitude FROM public.zip_centroid WHERE zip5=%s', (zip5,)).fetchone()
+        # A ZIP from another state must not become the origin of an Ohio query.
+        ohio = str(query.get('state','')).strip().upper() in ('OH','OHIO')
+        center_sql = 'SELECT latitude,longitude FROM public.zip_centroid WHERE zip5=%s' + (" AND state='OH'" if ohio else '')
+        center = db.execute(center_sql, (zip5,)).fetchone()
         used_zip_fallback=missing_zip
         if center is None and str(query.get('state','')).strip().upper() in ('OH','OHIO'):
             zip5,zip_basis=resolve_ohio_zip(db,query)
-            center=db.execute('SELECT latitude,longitude FROM public.zip_centroid WHERE zip5=%s',(zip5,)).fetchone()
+            center=db.execute(center_sql,(zip5,)).fetchone()
             if center is None:raise ValueError('The Ohio comparison ZIP reference has no geographic coordinates.')
             used_zip_fallback=True
         origin = (center['latitude'], center['longitude']) if center else None

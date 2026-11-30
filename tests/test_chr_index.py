@@ -29,6 +29,23 @@ class CHRTests(unittest.TestCase):
   searches=[call.args[1] for call in db.execute.call_args_list if 'WITH inputs' in call.args[0]]
   self.assertEqual(len(searches),2);self.assertTrue(all(p[0]=='45402' and p[2]==Decimal('500') for p in searches))
 
+ def test_out_of_state_zip_cannot_anchor_an_ohio_comparison(self):
+  from unittest.mock import MagicMock,patch
+  db=MagicMock()
+  def execute(sql,params=()):
+   cursor=MagicMock()
+   if sql.startswith('SELECT latitude,longitude'):
+    self.assertIn("AND state='OH'",sql)
+    cursor.fetchone.return_value=None if params[0]=='46143' else {'latitude':39.75,'longitude':-84.19}
+   else:cursor.fetchall.return_value=[self.row(price='650',lat=39.8,lng=-84.2)]
+   return cursor
+  db.execute.side_effect=execute
+  with patch('chr_index.database_url',return_value='postgresql://localhost/selfpay_hospital_compare_v10'),patch('postgres_store.PostgresConnection') as connect,patch('chr_index.resolve_ohio_zip',return_value=('45402','Ohio city reference')) as resolve:
+   connect.return_value.__enter__.return_value=db
+   result=chr_index.compare({'zip':'46143','state':'OH','city':'Dayton','mri':'400','ct':'500','threshold':'500','view':'filtered'})
+  self.assertTrue(result['zip_fallback']);self.assertEqual(result['zip'],'45402');self.assertEqual(result['hospital_count'],1)
+  self.assertEqual(result['thresholds'],{'MRI':500,'CT':500});resolve.assert_called_once()
+
  def test_zip_preserves_leading_zero(self):self.assertEqual(chr_index.parameters({'zip':'00501','mri':'400'})[0],'00501')
  def test_invalid_zip(self):
   for value in ['1234','123456','４５２１９','45219;DROP']:
