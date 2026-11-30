@@ -1,4 +1,4 @@
-"""Submission-triggered durable handoff to independently hosted Secure Mail."""
+"""Retired Secure Mail hooks retained for historical booking compatibility."""
 import hashlib
 import hmac
 import json
@@ -37,7 +37,7 @@ def log_handoff_failure(operation: str, error: Exception) -> None:
 
 
 def enabled():
-    return os.getenv('SECURE_MAIL_ENABLED', 'false').lower() == 'true'
+    return False  # Retired: deployment flags cannot reactivate external notifications.
 
 
 def enqueue(con, row):
@@ -81,53 +81,11 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def create_thread(ident, payload):
-    import booking
-    slots = '\n'.join(f"- {slot['date']}: {booking.PERIODS[slot['period']]}" for slot in payload['slots'])
-    support = payload.get('notification_target') == 'support'
-    body = (("Support follow-up: this center has no approved scheduling email. Contact the center to arrange the requested time.\n" if support else '')
-            + f"Appointment request: {ident}\nClinic: {payload['clinic_name']}\n"
-            f"Patient: {payload['first_name']}\nPhone: {payload.get('phone', '')}\n"
-            f"Requested slots ({payload['timezone']}):\n{slots}\n"
-            f"Price: {payload['price_text']}\n"
-            + ("Open the request in MySelfPay. Approve only after confirming availability with the center."
-               if support else "Open the clinic action to review and approve this request in MySelfPay."))
-    data = {'external_id': ident, 'subject': 'Appointment request - ' + payload['clinic_name'],
-            'body': body, 'delivery_mode': 'provider_only',
-            'provider_action': {'url': payload['clinic_url'], 'expires_at': payload['clinic_link_expires']},
-            'participants': [{'email': payload['recipient'], 'name': 'MySelfPay Patient Care' if support else payload['clinic_name'], 'role': 'provider'}]}
-    transport=os.getenv('SECURE_MAIL_TRANSPORT','hmac').lower()
-    if transport=='api':
-        from securemail_api import request
-        result=request('/bookings',data,'selfpay-booking-'+hashlib.sha256(ident.encode()).hexdigest())
-    elif transport=='hmac':
-        result = signed_request(data)
-    else:
-        raise ValueError('SECURE_MAIL_TRANSPORT must be api or hmac')
-    if result.get('provider_notification') != 'queued':
-        raise ValueError('Clinic notifications are suppressed in Secure Mail')
-    return str(uuid.UUID(result['id']))
+    raise RuntimeError('Secure Mail integration has been removed')
 
 
 def signed_request(data):
-    raw = json.dumps(data, separators=(',', ':')).encode()
-    path = '/api/integrations/threads'
-    source, secret = os.environ['SECURE_MAIL_KEY_ID'], os.environ['SECURE_MAIL_SECRET']
-    if len(secret) < 32:
-        raise ValueError('Invalid integration secret')
-    stamp, nonce = str(int(time.time())), secrets.token_hex(16)
-    canonical = '\n'.join(['POST', path, source, stamp, nonce, hashlib.sha256(raw).hexdigest()])
-    headers = {'Content-Type':'application/json', 'X-Integration-Key':source, 'X-Integration-Time':stamp,
-               'X-Integration-Nonce':nonce, 'X-Integration-Signature':hmac.new(secret.encode(), canonical.encode(), hashlib.sha256).hexdigest()}
-    if os.getenv('SECURE_MAIL_ALLOW_LOOPBACK_HTTP') == 'true' and urlsplit(origin('SECURE_MAIL_URL')).hostname in ('localhost', '127.0.0.1'):
-        headers['X-Real-IP'] = '127.0.0.1'
-    context = ssl.create_default_context(cafile=os.getenv('SECURE_MAIL_CA_FILE') or None)
-    context.minimum_version = ssl.TLSVersion.TLSv1_3
-    if os.getenv('SECURE_MAIL_CLIENT_CERT'):
-        context.load_cert_chain(os.environ['SECURE_MAIL_CLIENT_CERT'], os.environ['SECURE_MAIL_CLIENT_KEY'])
-    opener = build_opener(NoRedirect(), HTTPSHandler(context=context))
-    with opener.open(Request(origin('SECURE_MAIL_URL') + path, data=raw, headers=headers), timeout=15) as response:
-        result = json.loads(response.read(32769))
-    return result
+    raise RuntimeError('Secure Mail integration has been removed')
 
 
 def dispatch(path, ident):
