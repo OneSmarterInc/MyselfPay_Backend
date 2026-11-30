@@ -65,3 +65,11 @@ source AS (
  FROM summary s CROSS JOIN inputs i JOIN public.zip_centroid z ON z.zip5=i.zip
 ) SELECT located.* FROM located CROSS JOIN inputs i WHERE located.miles<=i.miles
 AND self_pay_min IS NOT NULL AND gross_min IS NOT NULL AND insured_min IS NOT NULL ORDER BY located.miles,hospital_name"""
+
+
+# State-only listings have no geographic origin. Reuse the same range screening
+# across Ohio hospitals, without inventing a ZIP or measuring from a state center.
+OHIO_STATE_QUERY = OHIO_QUERY.split(',located AS (',1)[0].replace(
+    'CROSS JOIN inputs i WHERE h.is_shown',
+    "CROSS JOIN inputs i WHERE EXISTS (SELECT 1 FROM public.zip_centroid z WHERE z.zip5=h.zip5 AND z.state='OH') AND h.is_shown"
+) + " SELECT summary.*,NULL::double precision AS miles FROM summary WHERE self_pay_min IS NOT NULL AND gross_min IS NOT NULL AND insured_min IS NOT NULL ORDER BY hospital_name"

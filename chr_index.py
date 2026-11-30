@@ -283,6 +283,19 @@ def compare(query):
         from chr_ranges import reference,OHIO_QUERY
         threshold,basis=reference(query)
         query={**query,'mri':str(threshold),'ct':str(threshold)}
+    if filtered and query.get('scope')=='state' and str(query.get('state','')).strip().upper() in ('OH','OHIO'):
+        from chr_ranges import OHIO_STATE_QUERY
+        from postgres_store import PostgresConnection
+        rows=[];thresholds={'MRI':threshold,'CT':threshold}
+        with PostgresConnection(database_url()) as db:
+            db.execute('SET LOCAL transaction_read_only=on')
+            db.execute("SET LOCAL statement_timeout='8s'")
+            for exam in thresholds:
+                for row in db.execute(OHIO_STATE_QUERY,('',exam,threshold,50)).fetchall():
+                    rows.append({**row,'exam':exam,'distance_miles':None})
+        result=build_result(rows,'',thresholds)
+        result.update(scope='state',state='OH',range_screened=True,threshold_basis=basis,zip_basis='Ohio statewide hospital prices',zip_fallback=False)
+        return result
     missing_zip = not str(query.get('zip', '')).strip()
     zip5, thresholds = parameters({**query, 'zip': '00000' if missing_zip else query.get('zip')})
     zip_basis = 'Saved center ZIP'

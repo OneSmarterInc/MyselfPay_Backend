@@ -46,6 +46,20 @@ class CHRTests(unittest.TestCase):
   self.assertTrue(result['zip_fallback']);self.assertEqual(result['zip'],'45402');self.assertEqual(result['hospital_count'],1)
   self.assertEqual(result['thresholds'],{'MRI':500,'CT':500});resolve.assert_called_once()
 
+ def test_state_only_ohio_uses_statewide_ranges_without_zip_lookup(self):
+  from unittest.mock import MagicMock,patch
+  db=MagicMock();db.execute.return_value.fetchall.return_value=[self.row(price='650')]
+  with patch('chr_index.database_url',return_value='postgresql://localhost/selfpay_hospital_compare_v10'),patch('postgres_store.PostgresConnection') as connect,patch('chr_index.resolve_ohio_zip') as resolve:
+   connect.return_value.__enter__.return_value=db
+   result=chr_index.compare({'state':'OH','scope':'state','city':'Ohio','zip':'46123','mri':'400','ct':'500','threshold':'500','view':'filtered'})
+  self.assertEqual(result['scope'],'state');self.assertEqual(result['hospital_count'],1)
+  self.assertEqual(result['thresholds'],{'MRI':500,'CT':500});self.assertIsNone(result['distance_basis'])
+  resolve.assert_not_called()
+  statements=[call.args for call in db.execute.call_args_list if 'WITH inputs' in call.args[0]]
+  self.assertEqual(len(statements),2)
+  for sql,params in statements:
+   self.assertIn("z.state='OH'",sql);self.assertNotIn('located.miles<=',sql);self.assertEqual(params[2],Decimal('500'))
+
  def test_zip_preserves_leading_zero(self):self.assertEqual(chr_index.parameters({'zip':'00501','mri':'400'})[0],'00501')
  def test_invalid_zip(self):
   for value in ['1234','123456','４５２１９','45219;DROP']:
