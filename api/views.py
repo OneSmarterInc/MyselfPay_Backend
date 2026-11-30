@@ -553,6 +553,21 @@ class ForgetMeView(ResourceView):
         return session_response(result, token='')
 
 
+class AccountPhoneView(ResourceView):
+    permission_classes = [AccountMemberOnly]
+    throttle_classes = []
+
+    def post(self, request, action):
+        import account_phone
+        if len(request.body)>4096 or not isinstance(request.data, dict):
+            raise ValueError('Invalid mobile change request.')
+        if action == 'code':
+            return Response(account_phone.issue(database(),request.auth['id'],request.data,client_ip(request)))
+        result=account_phone.replace(database(),request.auth['id'],request.data)
+        token=result.pop('token')
+        return session_response(result,token=token)
+
+
 class ProfileView(ResourceView):
     """Change the signed-in member's name and Home ZIP."""
     permission_classes = [AccountMemberOnly]
