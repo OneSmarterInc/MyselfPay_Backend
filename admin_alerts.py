@@ -2,9 +2,7 @@
 import logging
 import hashlib
 from django.core.cache import cache
-from email.message import EmailMessage
 import booking
-import booking_mail
 
 log = logging.getLogger(__name__)
 
@@ -48,21 +46,12 @@ def admin_emails():
 
 
 def notify(kind, center_name, detail):
-    """Email every administrator. A mail failure never blocks the center's change."""
-    try:
-        page = 'Center prices' if kind == 'prices' else 'Center info'
-        message = EmailMessage()
-        message['Subject'] = f'MySelfPay: {center_name} sent {"price" if kind == "prices" else "profile"} updates for approval'
-        message.set_content(f'{center_name} sent changes that wait for your approval.\n\n{detail}\n\n'
-                            f'Open the Admin workspace and choose "{page}" to approve or reject.\n\n'
-                            'MySelfPay by One Smarter, Inc.\nPlease do not reply to this automated email.')
-        for address in admin_emails():
-            try:
-                booking_mail.send_message(message, address)
-            except Exception:
-                log.warning('Admin update notice was not sent to one recipient.')
-    except Exception:
-        log.warning('Admin update notice failed.')
+    """Review queue is the notification channel; never block submission on email.
+
+    Changes and their audit records are already durably saved by the caller.
+    Administrator email notices were removed along with unwanted email flows.
+    """
+    return None
 
 
 def reply_count():

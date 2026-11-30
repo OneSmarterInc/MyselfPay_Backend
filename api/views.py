@@ -102,13 +102,16 @@ class CenterPortalView(ResourceView):
         return 'selfpay_center' if settings.DEBUG else '__Host-selfpay_center'
 
     def portal_token(self, request):
+        if hasattr(request, '_center_portal_token'):
+            return request._center_portal_token
         scope = request.query_params.get('owner_center')
         if scope is not None:
             if not scope.isdigit():
                 from rest_framework.exceptions import ValidationError
                 raise ValidationError('Invalid center.')
             from center_pro.integration_auth import owner_portal_token
-            return owner_portal_token(request, int(scope))
+            request._center_portal_token = owner_portal_token(request, int(scope))
+            return request._center_portal_token
         return request.COOKIES.get(self.cookie_name(), '')
 
     def get(self, request, action):

@@ -20,10 +20,21 @@ def saved_zip(item):
     return match[1] if match else ''
 
 
+def profile_payload_sql(db):
+    """Exclude workbook evidence before transferring owner profile data."""
+    import sqlite3
+    fields=('source_fields','supporting_source_records','location_review','current_offer_scope','zip_review','source_record')
+    if isinstance(db, sqlite3.Connection):
+        return "json_remove(payload,"+','.join("'$."+field+"'" for field in fields)+")"
+    return "CAST((payload::jsonb - ARRAY["+','.join("'"+field+"'" for field in fields)+"]) AS text)"
+
+
 def centers(db, email):
     found = []
     predicate, values = visible_sql()
-    for row in db.execute('SELECT entry_key,payload FROM entries WHERE batch_id=? AND '+predicate, (core.active_batch(db),*values)).fetchall():
+    import sqlite3
+    email_sql = "json_extract(payload,'$.email')" if isinstance(db,sqlite3.Connection) else "payload::jsonb->>'email'"
+    for row in db.execute('SELECT entry_key,'+profile_payload_sql(db)+' AS payload FROM entries WHERE batch_id=? AND '+predicate+" AND LOWER(TRIM(COALESCE("+email_sql+",'')))=?", (core.active_batch(db),*values,email)).fetchall():
         item = json.loads(row['payload'])
         item['zip']=saved_zip(item)
         if str(item.get('email', '')).strip().lower() == email:

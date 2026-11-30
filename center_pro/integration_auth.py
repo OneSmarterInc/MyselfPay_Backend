@@ -118,7 +118,7 @@ def owner_portal_identity(db, token, csrf=None):
         raise booking.BookingError('Refresh this page before trying again.',403)
     from directory_policy import visible_sql
     predicate,values = visible_sql()
-    row = db.execute('SELECT entry_key,payload FROM entries WHERE batch_id=? AND entry_key=? AND '+predicate,( __import__('core').active_batch(db),member.center.directory_key,*values)).fetchone()
+    row = db.execute('SELECT entry_key,'+center_portal.profile_payload_sql(db)+' AS payload FROM entries WHERE batch_id=? AND entry_key=? AND '+predicate,( __import__('core').active_batch(db),member.center.directory_key,*values)).fetchone()
     if not row:
         raise booking.BookingError('This listing is no longer available.',404)
     item=json.loads(row['payload'])

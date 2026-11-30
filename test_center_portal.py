@@ -455,7 +455,7 @@ class AdminAlertTests(unittest.TestCase):
     create = test_booking.BookingTests.create
     login = CenterPortalTests.login
 
-    def test_prices_and_profile_changes_email_admins_and_count(self):
+    def test_prices_and_profile_changes_remain_in_review_without_email(self):
         import admin_alerts, center_profile
         token, csrf = self.login()
         self.assertEqual(admin_alerts.pending_counts(self.db), (0, 0))
@@ -463,13 +463,8 @@ class AdminAlertTests(unittest.TestCase):
             center_portal.submit_prices(self.db, token, csrf, 'clinic-1',
                 [{'exam': 'MRI', 'amount': '450', 'price_type': 'fixed', 'contrast': 'without', 'interpretation_included': 'yes', 'note': ''},
                  {'exam': 'X-ray', 'amount': '100', 'price_type': 'fixed', 'contrast': 'unknown', 'interpretation_included': 'yes', 'note': ''}], True)
-            self.assertEqual([c.args[1] for c in send.call_args_list], ['boss@example.test', 'two@example.test'])
-            body = send.call_args_list[0].args[0].get_body(preferencelist=('plain',)).get_content()
-            self.assertIn('MRI $450 (without contrast)', body)
-            self.assertIn('X-ray $100', body)
-            self.assertIn('Center prices', body)
             center_profile.submit(self.db, token, csrf, 'clinic-1', 'website', 'https://example.test/p')
-            self.assertEqual(send.call_count, 4)
+            send.assert_not_called()
         # pending_counts caches for 15 seconds; clear it so the second read sees the new submissions.
         from django.core.cache import cache
         cache.clear()
