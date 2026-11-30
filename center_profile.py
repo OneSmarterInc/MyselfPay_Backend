@@ -9,7 +9,7 @@ import center_contact
 import center_portal
 import core
 
-FIELDS = {'address': 'Address', 'website': 'Website', 'zip': 'ZIP code'}
+FIELDS = {'address': 'Address', 'website': 'Website', 'zip': 'ZIP code', 'state': 'State'}
 HOUR_LIMIT = 20
 
 
@@ -19,6 +19,12 @@ class ProfileError(ValueError):
 
 def clean(field, value):
     value = ' '.join(str(value).split())
+    if field == 'state':
+        import geo
+        options={geo.lookup(name)[0]['state'] for name in geo.state_choices()}
+        value=value.upper()
+        if value not in options:raise booking.BookingError('Select a valid US state or territory.')
+        return value
     if field == 'zip':
         if not re.fullmatch(r'[0-9]{5}',value):raise booking.BookingError('Enter a valid five-digit US ZIP code.')
         return value
@@ -45,7 +51,7 @@ def submit(path, token, csrf, entry_key, field, value):
         if db.execute('SELECT COUNT(*) AS n FROM center_profile_edits WHERE email_hash=? AND submitted>?', (digest, now - 3600)).fetchone()['n'] >= HOUR_LIMIT:
             raise booking.BookingError('Too many changes. Try again in an hour.', 429)
         current = next(item for item in listings if item['id'] == entry_key)
-        current_value = current.get('source' if field == 'website' else field, '')
+        current_value = current.get('source' if field == 'website' else 'states' if field == 'state' else field, '')
         if value == current_value:
             raise booking.BookingError('That is already on your listing.')
         db.execute("UPDATE center_profile_edits SET status='replaced' WHERE entry_key=? AND field=? AND status='pending'", (entry_key, field))
@@ -110,6 +116,8 @@ def approve(path, ident, by):
         payload = json.loads(entry['payload'])
         if row['field'] == 'website':
             payload['source'] = row['value']
+        elif row['field'] == 'state':
+            apply_state(payload,clean('state',row['value']))
         elif row['field'] == 'zip':
             apply_zip(payload,clean('zip',row['value']))
         else:
@@ -119,6 +127,10 @@ def approve(path, ident, by):
             if match:apply_zip(payload,match[1])
         batch, previous = center_contact._clone_batch(db, 'profile-' + ident, {row['entry_key']: payload},
                                                        {'center_profile': row['field'], 'approved_by': by.strip(), 'entry': row['entry_key']})
+        if row['field']=='state':
+            for offer_row in db.execute('SELECT id,payload FROM offers WHERE batch_id=? AND entry_key=?',(batch,row['entry_key'])).fetchall():
+                offer=json.loads(offer_row['payload']);offer.update(locations=payload['locations'],region=payload['area'])
+                db.execute('UPDATE offers SET payload=? WHERE batch_id=? AND id=?',(core.canonical(offer),batch,offer_row['id']))
         db.execute("UPDATE center_profile_edits SET status='approved',decided=?,decided_by=? WHERE id=?", (time.time(), by.strip(), ident))
         import audit
         audit.log('admin.profile.approve', scope=row['entry_key'], target_type=row['field'], target_id=ident, actor=by.strip(),
@@ -167,3 +179,12 @@ def apply_zip(payload,zip_code):
             location.pop(key,None)
     if len(locations)==1:
         locations[0]['zip']=zip_code
+
+
+def apply_state(payload,code):
+    """Replace search coverage without attributing old coordinates to the new state."""
+    import geo
+    state=next(item for item in geo.lookup(code) if item['kind']=='state')
+    payload.update(states=code,state=code,area=state['name'],coverage=state['name'],address_needs_geocode=True,
+                   locations=[{'state':code,'label':state['name'],'precision':'state'}])
+    for key in ('latitude','longitude','lat','lng'):payload.pop(key,None)
