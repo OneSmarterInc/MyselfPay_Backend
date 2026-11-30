@@ -145,7 +145,11 @@ def resolve_center(con: Any, key: str) -> dict:
     from directory_policy import blocked
     if not row or blocked(row['payload']):
         raise BookingError('This listing is no longer available. Refresh the directory.', 409)
-    return json.loads(row['payload'])
+    value=json.loads(row['payload'])
+    from center_email_policy import default_for
+    address=default_for(key)
+    if address:value.update(email=address,default_email_managed=True,appointment_email_approved=True)
+    return value
 
 
 CONFIRM_LINE = 'The facility confirms the final price when it calls.'
@@ -460,7 +464,7 @@ def create(path: Any, owner: str, data: dict, base_url: str, *, account_contact:
         validated['phone'] = mobile_accounts.booking_phone_for(con, owner)
         center = resolve_center(con, center_key)
         recipient = request_recipient(center)
-        inbox = verified_inbox(con, recipient) if center_email_is_listing(center, recipient) else ''
+        inbox = verified_inbox(con, recipient) if center_email_is_listing(center, recipient) and not center.get('default_email_managed') else ''
         if not booking_chat.enabled() and booking_delivery.mode(inbox or recipient) == 'unavailable':
             raise BookingError('Online booking email is not enabled for this center. Please contact the facility directly.', 503)
         price_text = price_snapshot(con, center_key, offer_id, validated['service'])

@@ -1,0 +1,13 @@
+# Verified center emails
+
+Owners manage email addresses in Center profiles > Directory email. The existing directory email is retained as the initial default. Add email saves another address only after its emailed OTP is verified. Change email verifies the replacement address; changing the default address activates the replacement. Set as default requires a fresh OTP to the selected verified address. Up to 12 addresses can be stored per center.
+
+Only the default address is used for directory owner access and appointment delivery. Separately assigned staff retain their memberships and access. Switching defaults removes former managed owner memberships only for that center, assigns ownership to the new address, invalidates pending old-owner login codes, publishes the directory email and updates existing appointment routing. Old clinic OTP codes and clinic sessions are invalidated. No appointments, scan prices, unrelated-center memberships or staff permissions are removed.
+
+Saved non-default addresses do not receive login memberships merely by being added. All actions require current center owner membership and CSRF checks. OTP challenges are bound to actor and center, hashed, expire in ten minutes, permit five failed attempts, and are single-use. Code issuance is limited to five per actor/center/hour. Existing TLS SMTP sends the code directly. Secure Mail is never called. Email changes appear in activity history.
+
+The verified default is authoritative for booking delivery, even when an older request inbox exists. Legacy email and alternate-inbox APIs cannot override this policy. Default changes reroute stored requests and invalidate old verification sessions; messages already handed to an SMTP provider cannot be recalled. Previous appointment emails are not automatically resent. On changing the default to another account, the current owner signs in again using that address. The former account may still access other centers for which it retains membership.
+
+Deployment: pull backend main, activate venv, run python manage.py migrate --noinput, restart myselfpay-backend.service. Deploy frontend main after the backend migration. Existing SMTP and booking encryption settings are reused. No CSV reimport is required.
+
+Validation: 96 backend tests covering email verification, wrong/expired/reused codes, attempt limits, actor/center isolation, CSRF, staff preservation, owner transfer, directory publication and encrypted booking routing; 190 frontend tests and production build. Browser checks exercised adding an email, failed/successful OTP, default confirmation and mobile layout. Tests mock delivery and send no real email.

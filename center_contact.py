@@ -34,6 +34,8 @@ def start(path, token, csrf, field, value, entry_key=None):
             raise booking.BookingError('Too many code requests. Try again in an hour.', 429)
         ident, code, sid_key = secrets.token_urlsafe(24), f'{secrets.randbelow(1000000):06d}', None
         if field == 'email':
+            if __import__('center_email_policy').managed(listings):
+                raise booking.BookingError('Manage verified emails in Center profiles instead.')
             new = str(value).strip().lower()
             if len(new) > 254 or not booking.EMAIL.fullmatch(new):
                 raise booking.BookingError('Enter a valid email address.')
@@ -90,11 +92,13 @@ def _clone_batch(db, ident, edits, report):
 def confirm(path, token, csrf, ident, code):
     now = time.time()
     with booking.connection(path, write=True) as db:
-        center_portal.identity(db, token, csrf)
+        _,current_listings,_ = center_portal.identity(db, token, csrf)
         sql = 'SELECT * FROM center_contact_checks WHERE id=? AND session_hash=?'
         if not isinstance(db, __import__('sqlite3').Connection):
             sql += ' FOR UPDATE'
         row = db.execute(sql, (ident, booking.digest(token))).fetchone()
+        if row and row['field']=='email' and __import__('center_email_policy').managed(current_listings):
+            raise booking.BookingError('Manage verified emails in Center profiles instead.')
         if not row or row['expires'] <= now:
             raise booking.BookingError('Code expired or already used. Request a new code.', 410)
         if row['attempts'] >= 5:

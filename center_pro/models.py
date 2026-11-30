@@ -207,3 +207,25 @@ class CenterLoginOTP(models.Model):
     expires_at=models.DateTimeField()
     used_at=models.DateTimeField(null=True,blank=True)
     attempts=models.PositiveSmallIntegerField(default=0)
+
+class CenterEmail(models.Model):
+    center = models.ForeignKey(Center, on_delete=models.CASCADE)
+    address = models.EmailField(max_length=254)
+    is_default = models.BooleanField(default=False)
+    verified_at = models.DateTimeField()
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['center','address'], name='pro_unique_center_email'),
+                       models.UniqueConstraint(fields=['center'], condition=models.Q(is_default=True), name='pro_one_default_email')]
+
+class CenterEmailCheck(models.Model):
+    center = models.ForeignKey(Center, on_delete=models.CASCADE)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    challenge_digest = models.CharField(max_length=64, unique=True)
+    code_digest = models.CharField(max_length=256)
+    address = models.EmailField(max_length=254)
+    action = models.CharField(max_length=12)
+    replace_id = models.BigIntegerField(null=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True)

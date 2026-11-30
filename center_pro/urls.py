@@ -1,7 +1,11 @@
 from django.urls import path
 from . import views, owner_views, auth_flows, full_views, employer_views, previous_scan_views, staff_views, otp_auth
 
+from . import email_views
+
 urlpatterns = [
+    path("centers/<int:center_id>/emails",email_views.CenterEmailsView.as_view()),
+    path("centers/<int:center_id>/emails/verify",email_views.CenterEmailVerifyView.as_view()),
     path('auth/otp/request',otp_auth.request_code),path('auth/otp/verify',otp_auth.verify_code),
     path('centers/<int:center_id>/staff',staff_views.StaffView.as_view()),
     path('centers/<int:center_id>/staff/<int:member_id>/revoke',staff_views.RevokeStaffView.as_view()),

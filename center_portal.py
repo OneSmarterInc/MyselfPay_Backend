@@ -20,11 +20,19 @@ def saved_zip(item):
     return match[1] if match else ''
 
 
+def sqlite_connection(db):
+    import sqlite3
+    if isinstance(db,sqlite3.Connection):return True
+    if db.__class__.__module__=='center_pro.integration':
+        from django.db import connection
+        return connection.vendor=='sqlite'
+    return False
+
 def profile_payload_sql(db):
     """Exclude workbook evidence before transferring owner profile data."""
     import sqlite3
     fields=('source_fields','supporting_source_records','location_review','current_offer_scope','zip_review','source_record')
-    if isinstance(db, sqlite3.Connection):
+    if sqlite_connection(db):
         return "json_remove(payload,"+','.join("'$."+field+"'" for field in fields)+")"
     return "CAST((payload::jsonb - ARRAY["+','.join("'"+field+"'" for field in fields)+"]) AS text)"
 
@@ -33,24 +41,31 @@ def centers(db, email):
     found = []
     predicate, values = visible_sql()
     import sqlite3
-    email_sql = "json_extract(payload,'$.email')" if isinstance(db,sqlite3.Connection) else "payload::jsonb->>'email'"
+    email_sql = "json_extract(payload,'$.email')" if sqlite_connection(db) else "payload::jsonb->>'email'"
     for row in db.execute('SELECT entry_key,'+profile_payload_sql(db)+' AS payload FROM entries WHERE batch_id=? AND '+predicate+" AND LOWER(TRIM(COALESCE("+email_sql+",'')))=?", (core.active_batch(db),*values,email)).fetchall():
         item = json.loads(row['payload'])
+        from center_email_policy import default_for
+        active_email=default_for(row['entry_key'])
+        if active_email and active_email.casefold()!=email.casefold():continue
+        if active_email:item.update(email=active_email,default_email_managed=True)
         item['zip']=saved_zip(item)
         if str(item.get('email', '')).strip().lower() == email:
             found.append({'id': row['entry_key'], **{key: item.get(key, '') for key in
-                ('name', 'area', 'states', 'address', 'zip', 'zip_code', 'phone', 'email', 'source', 'coverage', 'entity', 'mri', 'ct', 'other', 'is_test_center')}})
+                ('name', 'area', 'states', 'address', 'zip', 'zip_code', 'phone', 'email', 'source', 'coverage', 'entity', 'mri', 'ct', 'other', 'is_test_center','default_email_managed')}})
     return found
 
 
 def previous_emails(db, email):
     """Earlier login emails of this center, newest first, so open requests follow an email change."""
     found, current = [], email
+    seen = {email.strip().lower()}
     for _ in range(10):
         row = db.execute('SELECT old_cipher FROM center_email_history WHERE new_hash=? ORDER BY changed DESC LIMIT 1', (booking.digest(current),)).fetchone()
         if not row:
             break
         current = booking.cipher().decrypt(row['old_cipher'].encode()).decode()
+        if current.strip().lower() in seen:break
+        seen.add(current.strip().lower())
         found.append(current)
     return found
 

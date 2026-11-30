@@ -22,7 +22,9 @@ def start(path, token, csrf, address):
     if len(inbox) > 254 or not booking.EMAIL.fullmatch(inbox):
         raise booking.BookingError('Enter a valid email address.')
     with booking.connection(path, write=True) as db:
-        email, _, _ = center_portal.identity(db, token, csrf)
+        email, listings, _ = center_portal.identity(db, token, csrf)
+        if __import__('center_email_policy').managed(listings):
+            raise booking.BookingError('Requests are delivered only to the active default center email.')
         if inbox == email:
             raise booking.BookingError('That is already your login email. Remove the other inbox to use it.')
         if booking_delivery.mode(inbox) == 'unavailable':
@@ -47,7 +49,9 @@ def confirm(path, token, csrf, ident, code):
     now = time.time()
     failure = None
     with booking.connection(path, write=True) as db:
-        email, _, _ = center_portal.identity(db, token, csrf)
+        email, listings, _ = center_portal.identity(db, token, csrf)
+        if __import__('center_email_policy').managed(listings):
+            raise booking.BookingError('Requests are delivered only to the active default center email.')
         sql = 'SELECT * FROM center_inbox_checks WHERE id=? AND session_hash=?'
         if not isinstance(db, __import__('sqlite3').Connection):
             sql += ' FOR UPDATE'
@@ -74,7 +78,9 @@ def confirm(path, token, csrf, ident, code):
 
 def remove(path, token, csrf):
     with booking.connection(path, write=True) as db:
-        email, _, _ = center_portal.identity(db, token, csrf)
+        email, listings, _ = center_portal.identity(db, token, csrf)
+        if __import__('center_email_policy').managed(listings):
+            raise booking.BookingError('Requests are delivered only to the active default center email.')
         db.execute('DELETE FROM center_inboxes WHERE email_hash=?', (booking.digest(email),))
         import audit
         audit.log('center.inbox.removed', scope='', target_id='', actor=email, actor_type='center')
