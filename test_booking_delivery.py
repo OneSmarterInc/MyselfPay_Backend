@@ -164,6 +164,23 @@ class TestCenterCommandTests(unittest.TestCase):
                 self.assertEqual(core.catalog(fixture.db)['version'], updated['version'])
                 call_command('ammar_test_center', email='demo@example.test', stdout=StringIO())
                 self.assertEqual(core.catalog(fixture.db)['version'], updated['version'])
+                call_command('add_email_test_center', publish=True, email='giteshpawar3516@gmail.com', mri='400', ct='500', zip_code='45945', stdout=StringIO())
+                priced=core.catalog(fixture.db)
+                gitesh=next(e for e in priced['entries'] if e['booking_id']=='portal-gitesh-email-test-center')
+                self.assertEqual(gitesh['zip'],'45945');self.assertEqual(gitesh['mri'],'MRI $400');self.assertEqual(gitesh['ct'],'CT $500')
+                self.assertEqual(gitesh['locations'][0]['precision'],'city');self.assertEqual(gitesh['locations'][0]['zip'],'')
+                prices={o['mod']:o['amount'] for o in priced['offers'] if o['entry']['booking_id']=='portal-gitesh-email-test-center'}
+                self.assertEqual(prices,{'MRI':400,'CT':500})
+                self.assertEqual(sum(e['name']=='Gitesh Imaging Center' for e in priced['entries']),1)
+                call_command('add_email_test_center', publish=True, email='giteshpawar3516@gmail.com', mri='400', ct='500', zip_code='45945', stdout=StringIO())
+                self.assertEqual(core.catalog(fixture.db)['version'],priced['version'])
+                from django.core.management.base import CommandError
+                for invalid in ('NaN','-1','12.345'):
+                    with self.assertRaises(CommandError):
+                        call_command('add_email_test_center', publish=True, email='giteshpawar3516@gmail.com', mri=invalid, stdout=StringIO())
+                with self.assertRaises(CommandError):
+                    call_command('add_email_test_center', publish=True, email='giteshpawar3516@gmail.com', zip_code='123', stdout=StringIO())
+                self.assertEqual(core.catalog(fixture.db)['version'],priced['version'])
                 call_command('ammar_test_center', publish=True, email='demo@example.test', stdout=StringIO())
                 ammar_catalog = core.catalog(fixture.db)
                 ammar = next(e for e in ammar_catalog['entries'] if e['name'] == 'ammar test')
