@@ -73,11 +73,11 @@ class OfferView(OwnerView):
             raise Conflict('Another owner updated this price. Reload the offer and review the latest price before saving.')
         if offer.price == values['price']:
             raise ValidationError({'price': 'Enter a different price.'})
-        PriceChange.objects.create(offer=offer, actor=request.user, old_price=offer.price, new_price=values['price'], reason=values['reason'])
+        change=PriceChange.objects.create(offer=offer, actor=request.user, old_price=offer.price, new_price=values['price'], reason=values['reason'])
         offer.price = values['price']
         offer.version += 1
         offer.save(update_fields=['price', 'version', 'updated_at'])
-        AuditEvent.objects.create(center_id=center_id, actor=request.user, action='offer.price_changed', reference=f'OFFER-{offer.id}')
+        AuditEvent.objects.create(center_id=center_id, actor=request.user, action='offer.price_changed', reference=f'OFFER-{offer.id}',details={'name':offer.exam,'field':'price','old_value':str(change.old_price),'new_value':str(change.new_price),'reason':values['reason']})
         from .integration import queue_price_review
         queue_price_review(offer,request.user,values['reason'])
         # BookingRequest.price_snapshot and issued-document snapshots are never updated here.

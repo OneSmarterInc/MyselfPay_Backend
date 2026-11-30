@@ -1,12 +1,15 @@
 """Paginated center history from existing workspace and portal records."""
-from datetime import datetime, timezone
+from datetime import datetime, timezone, date, timedelta, time
+from zoneinfo import ZoneInfo
+from rest_framework.exceptions import ValidationError
 from django.db import connection
 from django.contrib.auth import get_user_model
 from .integration import DomainConnection
 
 
 class CenterActivityRows:
-    def __init__(self, center):
+    def __init__(self, center, date_from="", date_to=""):
+        self.center=center
         self.db=DomainConnection()
         epoch="(julianday(created_at)-2440587.5)*86400.0" if connection.vendor=='sqlite' else 'EXTRACT(EPOCH FROM created_at)::double precision'
         user_table=connection.ops.quote_name(get_user_model()._meta.db_table)
@@ -25,9 +28,43 @@ class CenterActivityRows:
             parts.append("SELECT 'contact-' || id,'contact.updated','CONTACT-' || id,changed,'Center team',field,old_value,new_value FROM center_contact_changes WHERE "+contains)
             self.params.append(key)
         self.sql=' UNION ALL '.join(parts)
+        limits=[]
+        try:
+            start=date.fromisoformat(date_from) if date_from else None
+            end=date.fromisoformat(date_to) if date_to else None
+            if start and end and start>end:raise ValueError()
+            zone=ZoneInfo(center.timezone)
+            if start:
+                limits.append('happened>=?');self.params.append(datetime.combine(start,time.min,zone).timestamp())
+            if end:
+                limits.append('happened<?');self.params.append(datetime.combine(end+timedelta(days=1),time.min,zone).timestamp())
+        except (ValueError,OverflowError):raise ValidationError('Enter a valid date range. From date must be on or before To date.') from None
+        if limits:self.sql='SELECT * FROM ('+self.sql+') AS dated_activity WHERE '+' AND '.join(limits)
+
     def count(self):
         return self.db.execute('SELECT COUNT(*) AS n FROM ('+self.sql+') AS activity',self.params).fetchone()['n']
     def __getitem__(self, page):
         start=page.start or 0
         rows=self.db.execute('SELECT * FROM ('+self.sql+') AS activity ORDER BY happened DESC,id DESC LIMIT ? OFFSET ?',(*self.params,page.stop-start,start)).fetchall()
-        return [{**row,'created_at':datetime.fromtimestamp(float(row['happened']),timezone.utc).isoformat()} for row in rows]
+        from .models import AuditEvent,Membership
+        event_ids=[int(row['id'][6:]) for row in rows if row['id'].startswith('event-')]
+        events={event.pk:event for event in AuditEvent.objects.filter(center=self.center,pk__in=event_ids).select_related('actor')}
+        member_ids=[int(row['reference'][7:]) for row in rows if row['action'].startswith('access.') and row['reference'].startswith('MEMBER-') and row['reference'][7:].isdigit()]
+        members={member.pk:member for member in Membership.objects.filter(center=self.center,pk__in=member_ids).select_related('user')}
+        result=[]
+        for row in rows:
+            item={**row,'created_at':datetime.fromtimestamp(float(row['happened']),timezone.utc).isoformat(),'subject_name':'','subject_email':'','actor_email':'','reason':''}
+            if row['id'].startswith('event-'):
+                event=events[int(row['id'][6:])];details=event.details or {}
+                if event.action!='access.directory_owner':
+                    item['performed_by']=event.actor.get_full_name() or event.actor.email or event.actor.username
+                    item['actor_email']=event.actor.email
+                item['reason']=details.get('reason','')
+                item.update(subject_name=details.get('name',''),subject_email=details.get('email',''),field=details.get('field',item['field']),old_value=details.get('old_value',item['old_value']),new_value=details.get('new_value',item['new_value']))
+                if row['action'].startswith('access.') and not item['subject_email']:
+                    member=members.get(int(row['reference'][7:])) if row['reference'].startswith('MEMBER-') and row['reference'][7:].isdigit() else None
+                    if member:item.update(subject_name=member.user.get_full_name() or member.user.username,subject_email=member.user.email)
+                    else:item['subject_name']='Staff identity not recorded in this older log'
+                if row['action'].startswith('access.'):item['field']='access'
+            result.append(item)
+        return result

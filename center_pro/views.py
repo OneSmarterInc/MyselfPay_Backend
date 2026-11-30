@@ -206,8 +206,8 @@ class AuditView(CenterView):
     def get(self, request, center_id):
         member=self.membership(request, center_id)
         from .activity_feed import CenterActivityRows
-        paginator=Pagination()
-        page=paginator.paginate_queryset(CenterActivityRows(member.center),request)
+        paginator=Pagination();paginator.page_size=10
+        page=paginator.paginate_queryset(CenterActivityRows(member.center,request.query_params.get('date_from',''),request.query_params.get('date_to','')),request)
         return paginator.get_paginated_response(page)
 
 

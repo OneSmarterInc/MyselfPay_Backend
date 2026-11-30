@@ -81,7 +81,7 @@ def activate(center, target, actor):
     CenterLoginOTP.objects.filter(user_id__in=user_ids,used_at__isnull=True).update(used_at=timezone.now())
     membership,_=Membership.objects.get_or_create(center=center,user=user,defaults={'role':'owner'})
     if membership.role!='owner':membership.role='owner';membership.save(update_fields=['role'])
-    AuditEvent.objects.create(center=center,actor=actor,action='center.email.default_changed',reference=f'EMAIL-{target.pk}')
+    AuditEvent.objects.create(center=center,actor=actor,action='center.email.default_changed',reference=f'EMAIL-{target.pk}',details={'email':target.address,'old_value':old.address if old else '', 'new_value':target.address,'field':'email'})
     return actor.pk!=user.pk
 
 
@@ -156,5 +156,5 @@ class CenterEmailVerifyView(OwnerView):
                 target=get_object_or_404(CenterEmail,center=center,pk=check.replace_id,address=check.address)
                 login_required=activate(center,target,request.user)
             check.used_at=timezone.now();check.save(update_fields=['attempts','used_at'])
-            AuditEvent.objects.create(center=center,actor=request.user,action='center.email.verified',reference=f'EMAIL-{target.pk}')
+            AuditEvent.objects.create(center=center,actor=request.user,action='center.email.verified',reference=f'EMAIL-{target.pk}',details={'email':target.address,'new_value':target.address,'field':'email'})
             return Response({'emails':records(center),'login_required':login_required,'detail':'Default email updated. Sign in with the new default email.' if login_required else 'Center email saved.'})

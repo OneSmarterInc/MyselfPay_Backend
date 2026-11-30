@@ -19,7 +19,7 @@ def assign_access(actor,center_id,data):
     if Membership.objects.filter(center=center,user=user).exists():raise Conflict('This person already has access. Revoke their assignment before changing their role.')
     membership=Membership.objects.create(center=center,user=user,role=data['role'])
     if membership.role=='staff':StaffRoster.objects.get_or_create(center=center,user=user)
-    AuditEvent.objects.create(center=center,actor=actor,action='access.assigned',reference=f'MEMBER-{membership.id}')
+    AuditEvent.objects.create(center=center,actor=actor,action='access.assigned',reference=f'MEMBER-{membership.id}',details={'name':user.get_full_name() or user.username,'email':user.email,'role':membership.role,'old_value':'No access','new_value':membership.role+' access'})
     return membership
 
 @transaction.atomic
@@ -29,7 +29,8 @@ def revoke_access(actor,center_id,member_id):
     if member.role=='owner' and Membership.objects.filter(center=center,role='owner').count()==1:
         raise Conflict('Assign another owner before removing the last owner.')
     if member.role=='staff':StaffRoster.objects.get_or_create(center=center,user=member.user)
-    member.delete();AuditEvent.objects.create(center=center,actor=actor,action='access.revoked',reference=f'MEMBER-{member_id}')
+    details={'name':member.user.get_full_name() or member.user.username,'email':member.user.email,'role':member.role,'old_value':member.role+' access','new_value':'Access removed'}
+    member.delete();AuditEvent.objects.create(center=center,actor=actor,action='access.revoked',reference=f'MEMBER-{member_id}',details=details)
 
 
 @transaction.atomic
@@ -80,7 +81,7 @@ def directory_owner_access(email):
         center=Center.objects.select_for_update().get(pk=center.pk)
         if not center.directory_active or AuditEvent.objects.filter(center=center,action='access.revoked').exists():continue
         member,created=Membership.objects.get_or_create(center=center,user=user,defaults={'role':'owner'})
-        if created:AuditEvent.objects.create(center=center,actor=user,action='access.directory_owner',reference=f'MEMBER-{member.pk}')
+        if created:AuditEvent.objects.create(center=center,actor=user,action='access.directory_owner',reference=f'MEMBER-{member.pk}',details={'name':user.get_full_name() or user.username,'email':user.email,'role':'owner','new_value':'Default owner access'})
     return user
 
 
