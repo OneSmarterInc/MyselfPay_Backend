@@ -98,6 +98,21 @@ class CenterEmailsView(OwnerView):
         seed(center)
         return Response({'emails':records(center)})
 
+    @transaction.atomic
+    def delete(self,request,center_id):
+        member=self.owner(request,center_id)
+        center=Center.objects.select_for_update().get(pk=member.center_id)
+        get_object_or_404(Membership,center=center,user=request.user,role='owner')
+        field=serializers.IntegerField(min_value=1)
+        email_id=field.run_validation(request.data.get('email_id'))
+        target=get_object_or_404(CenterEmail,center=center,pk=email_id)
+        if target.is_default:raise ValidationError('Set another email as default before deleting this email.')
+        # Pending codes for the deleted address cannot recreate or activate it.
+        CenterEmailCheck.objects.filter(center=center,used_at__isnull=True).filter(Q(address__iexact=target.address)|Q(replace_id=target.pk)).update(used_at=timezone.now())
+        AuditEvent.objects.create(center=center,actor=request.user,action='center.email.deleted',reference=f'EMAIL-{target.pk}',details={'email':target.address,'field':'email','old_value':target.address,'new_value':'Email removed'})
+        target.delete()
+        return Response({'emails':records(center),'detail':'Email removed.'})
+
     def post(self,request,center_id):
         member=self.owner(request,center_id)
         form=EmailInput(data=request.data);form.is_valid(raise_exception=True)

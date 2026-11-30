@@ -107,3 +107,19 @@ class CenterEmailTests(TestCase):
   with patch('booking_mail.send_message') as send:
    response=client.post(self.url,{'action':'add','email':'blocked@example.test'},format='json')
   self.assertEqual(response.status_code,403);send.assert_not_called()
+
+ def test_owner_can_delete_inactive_email_but_cannot_delete_default(self):
+  self.client.get(self.url)
+  inactive=CenterEmail.objects.create(center=self.center,address='inactive@example.test',verified_at=timezone.now())
+  challenge,code=self.request('default',email_id=inactive.pk)
+  response=self.client.delete(self.url,{'email_id':inactive.pk},format='json')
+  self.assertEqual(response.status_code,200,response.data)
+  self.assertFalse(CenterEmail.objects.filter(pk=inactive.pk).exists())
+  self.assertEqual(self.verify(challenge,code).status_code,400)
+  default=CenterEmail.objects.get(center=self.center,is_default=True)
+  self.assertEqual(self.client.delete(self.url,{'email_id':default.pk},format='json').status_code,400)
+  self.assertTrue(CenterEmail.objects.filter(pk=default.pk).exists())
+  foreign=CenterEmail.objects.create(center=self.other,address='other@example.test',verified_at=timezone.now())
+  self.assertEqual(self.client.delete(self.url,{'email_id':foreign.pk},format='json').status_code,404)
+  self.client.force_authenticate(self.staff)
+  self.assertEqual(self.client.delete(self.url,{'email_id':default.pk},format='json').status_code,403)
