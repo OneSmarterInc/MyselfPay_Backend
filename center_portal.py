@@ -364,3 +364,58 @@ def submit_prices(path, token, csrf, entry_key, prices, consent):
     import admin_alerts
     admin_alerts.notify('prices', center_name, summary)
     return {'saved': saved, 'message': 'Thank you. Your prices will appear after review.'}
+
+
+def remove_prices(path, token, csrf, entry_key, offer_ids, submission_ids):
+    """Withdraw selected prices immediately; new prices still require review."""
+    import uuid
+    offer_ids, submission_ids = set(offer_ids), set(submission_ids)
+    if not (offer_ids or submission_ids) or len(offer_ids)>200 or len(submission_ids)>80:
+        raise booking.BookingError('Select prices to remove.')
+    with booking.connection(path, write=True) as db:
+        email, listings, _ = identity(db, token, csrf)
+        if entry_key not in {item['id'] for item in listings}:
+            raise booking.BookingError('Listing unavailable.', 404)
+        active = core.active_batch(db)
+        offers = db.execute('SELECT id,payload FROM offers WHERE batch_id=? AND entry_key=?', (active,entry_key)).fetchall()
+        pending = db.execute("SELECT id,exam,contrast FROM center_price_submissions WHERE entry_key=? AND status='pending'", (entry_key,)).fetchall()
+        if not offer_ids.issubset({row['id'] for row in offers}) or not submission_ids.issubset({row['id'] for row in pending}):
+            raise booking.BookingError('Prices changed. Refresh the page and try again.',409)
+        removed = [json.loads(row['payload']) for row in offers if row['id'] in offer_ids]
+        if any(item.get('amount') is None or item.get('type') not in ('fixed','starting') for item in removed):
+            raise booking.BookingError('Only published numeric prices can be removed.')
+        now = time.time()
+        pairs={(item['mod'].casefold(), 'either' if item.get('contrast')=='both' else item.get('contrast','unknown')) for item in removed}
+        for row in pending:
+            if row['id'] in submission_ids or (row['exam'].casefold(),row['contrast']) in pairs:
+                db.execute("UPDATE center_price_submissions SET status='replaced',decided=?,decided_by=? WHERE id=? AND status='pending'",(now,email,row['id']))
+        batch = active
+        if offer_ids:
+            center=json.loads(db.execute('SELECT payload FROM entries WHERE batch_id=? AND entry_key=?',(active,entry_key)).fetchone()['payload'])
+            remaining=[json.loads(row['payload']) for row in offers if row['id'] not in offer_ids]
+            # Rebuild affected price summaries so stale source text cannot restore a withdrawn amount.
+            bucket=lambda item: item.get('mod','').lower() if item.get('mod','').upper() in ('MRI','CT') else 'other'
+            from center_price_apply import CONTRAST_TEXT
+            for field in {bucket(item) for item in removed}:
+                lines=[]
+                for item in remaining:
+                    if bucket(item)!=field or item.get('amount') is None or item.get('type') not in ('fixed','starting'):continue
+                    protocol=CONTRAST_TEXT.get(item.get('contrast'),'') if item.get('contrast')!='unknown' else ''
+                    lines.append(f"{item['mod']} {'from ' if item['type']=='starting' else ''}${item['amount']:g} {protocol}".strip())
+                center[field]='; '.join(lines)
+            batch=str(uuid.uuid4())
+            db.execute('INSERT INTO batches VALUES(?,?,?,?,?,?)',(batch,core.digest({'parent':active,'removed_prices':sorted(offer_ids)}),'Center price removal',now,'staged','{}'))
+            db.execute('INSERT INTO entries(batch_id,entry_key,content_hash,payload) SELECT ?,entry_key,content_hash,payload FROM entries WHERE batch_id=?',(batch,active))
+            db.execute('DELETE FROM entries WHERE batch_id=? AND entry_key=?',(batch,entry_key))
+            db.execute('INSERT INTO entries VALUES(?,?,?,?)',(batch,entry_key,core.digest(center),core.canonical(center)))
+            db.execute('INSERT INTO offers(batch_id,id,entry_key,amount_cents,max_cents,price_type,payload) SELECT ?,id,entry_key,amount_cents,max_cents,price_type,payload FROM offers WHERE batch_id=?',(batch,active))
+            for ident in offer_ids:db.execute('DELETE FROM offers WHERE batch_id=? AND id=?',(batch,ident))
+            import spatial
+            spatial.clone_index(db,active,batch)
+            report={'parent_batch':active,'removed_prices':sorted(offer_ids),'entry_key':entry_key}
+            db.execute("UPDATE batches SET status='published',report=? WHERE id=?",(core.canonical(report),batch))
+            db.execute("INSERT INTO settings VALUES('active_batch',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(batch,))
+            db.execute('INSERT INTO publish_events(batch_id,previous_batch,created,action) VALUES(?,?,?,?)',(batch,active,now,'publish'))
+        import audit
+        audit.log('center.price.remove',scope=entry_key,target_type='price',target_id=entry_key,actor=email,actor_type='center',old='; '.join(f"{p['mod']} ${p['amount']:g} ({p.get('contrast','unknown')})" for p in removed),detail={'batch':batch,'offer_ids':sorted(offer_ids),'submission_ids':sorted(submission_ids)})
+    return {'removed':len(offer_ids),'message':'Prices removed from your listing.','batch':batch}

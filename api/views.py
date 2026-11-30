@@ -94,7 +94,7 @@ class CenterPortalView(ResourceView):
 
     def get_serializer(self, *args, **kwargs):
         serializer = {'code': inputs.CenterEmailSerializer, 'find': inputs.CenterFindSerializer, 'listing-code': inputs.CenterListingSerializer, 'verify': inputs.CenterVerifySerializer,
-                      'request': inputs.CenterRequestSerializer, 'price': inputs.CenterPriceSerializer,
+                      'request': inputs.CenterRequestSerializer, 'price': inputs.CenterPriceSerializer, 'remove-prices': inputs.CenterPriceRemoveSerializer,
                       'contact': inputs.CenterContactSerializer, 'profile': inputs.CenterProfileSerializer, 'confirm-price': inputs.CenterPriceConfirmSerializer, 'contact-verify': inputs.CenterVerifySerializer, 'inbox': inputs.CenterInboxSerializer, 'inbox-verify': inputs.CenterInboxSerializer, 'inbox-remove': inputs.CenterInboxSerializer}.get(self.kwargs['action'], inputs.ObjectSerializer)
         return serializer(*args, **kwargs)
 
@@ -130,7 +130,7 @@ class CenterPortalView(ResourceView):
                 'profile': lambda: f"{data.get('field')}: {data.get('value')}",
                 'contact': lambda: f"{data.get('field')}: {data.get('value')}",
                 'request': lambda: f"{data.get('status') or ''} {data.get('appointment') or ''}".strip()}
-        scope = str(data.get('id', '')) if action in ('price', 'profile', 'confirm-price', 'contact') else ''
+        scope = str(data.get('id', '')) if action in ('price', 'remove-prices', 'profile', 'confirm-price', 'contact') else ''
         new = what.get(action, lambda: '')()
         try:
             response = run()
@@ -175,6 +175,8 @@ class CenterPortalView(ResourceView):
                                                       note=data.get('note'), order_received=data.get('order_received'), exam_completed=done.isoformat() if done else None))
         if action == 'price':
             return Response(center_portal.submit_prices(database(), token, csrf, str(data['id']), data['prices'], data['consent']), status=201)
+        if action == 'remove-prices':
+            return Response(center_portal.remove_prices(database(), token, csrf, str(data['id']), data['offer_ids'], data['submission_ids']))
         if action == 'confirm-price':
             import center_profile
             return Response(center_profile.confirm_price(database(), token, csrf, str(data['id'])))

@@ -82,6 +82,12 @@ class CenterPriceSerializer(serializers.Serializer):
     prices = CenterPriceItemSerializer(many=True, allow_empty=False, max_length=80)
 
 
+class CenterPriceRemoveSerializer(serializers.Serializer):
+    id = serializers.CharField(max_length=100)
+    offer_ids = serializers.ListField(child=serializers.CharField(max_length=200), max_length=200, default=list)
+    submission_ids = serializers.ListField(child=serializers.CharField(max_length=200), max_length=80, default=list)
+
+
 class LoginSerializer(serializers.Serializer):
     username = serializers.CharField(max_length=30)
     password = serializers.CharField(max_length=128, trim_whitespace=False, write_only=True)
