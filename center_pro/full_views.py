@@ -31,6 +31,15 @@ class StaffView(CenterView):
         return member
 
 
+class SchedulingView(CenterView):
+    sync_booking_requests = True
+    def staff(self, request, center_id):
+        member = self.membership(request, center_id)
+        if member.role not in ('owner', 'staff'):
+            raise PermissionDenied('Center owner or staff access required.')
+        return member
+
+
 class AdminView(CenterView):
     def check_admin(self,request):
         from .integration_auth import admin_verified
@@ -88,7 +97,7 @@ class HoursInput(serializers.Serializer):
         return data
 
 
-class HoursView(StaffView):
+class HoursView(SchedulingView):
     def get(self,request,center_id):
         self.staff(request,center_id)
         saved={h.weekday:h for h in WorkingHours.objects.filter(center_id=center_id)}
@@ -114,7 +123,7 @@ class NewSlotInput(serializers.Serializer):
         return data
 
 
-class AvailabilityView(StaffView):
+class AvailabilityView(SchedulingView):
     def get(self,request,center_id):
         self.staff(request,center_id)
         rows=Slot.objects.filter(center_id=center_id,ends_at__gt=timezone.now()).select_related('booking').order_by('starts_at','id')

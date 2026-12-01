@@ -109,10 +109,16 @@ class CompleteWorkflowTests(TestCase):
         data['starts_at']=date+'T20:00';data['ends_at']=date+'T20:30'
         self.assertEqual(self.client.post(self.prefix+'/availability',data,format='json').status_code,400)
 
-    def test_invalid_hours_and_owner_scheduling_denied(self):
+    def test_owner_can_save_hours_and_create_slots_with_overlap_checks(self):
+        self.client.force_authenticate(self.owner)
+        self.test_working_hours_and_slot_timezone_overlap()
+        self.assertEqual(self.client.get(f'/api/center-pro/centers/{self.other.id}/hours').status_code,404)
+        self.assertEqual(self.client.get(f'/api/center-pro/centers/{self.other.id}/availability').status_code,404)
+
+    def test_invalid_hours_and_owner_scheduling_access(self):
         self.assertEqual(self.client.post(self.prefix+'/hours',[],format='json').status_code,400)
         self.client.force_authenticate(self.owner)
-        self.assertEqual(self.client.get(self.prefix+'/hours').status_code,403)
+        self.assertEqual(self.client.get(self.prefix+'/hours').status_code,200)
 
     def test_confirmed_slot_cannot_be_blocked(self):
         at=timezone.now()+timedelta(days=1)
