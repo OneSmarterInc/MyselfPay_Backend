@@ -485,10 +485,6 @@ def create(path: Any, owner: str, data: dict, base_url: str, *, account_contact:
         price_text = price_snapshot(con, center_key, offer_id, validated['service'])
         open_rows = con.execute("SELECT payload FROM booking_requests WHERE owner_hash=? AND status IN ('requested','voicemail') AND link_expires>?",
                                 (owner_hash, now)).fetchall()
-        for open_row in open_rows:
-            earlier = unpack(open_row)
-            if earlier.get('clinic_id') == center_key and same_exam(earlier, validated):
-                raise BookingError(f"You already asked {center['name']} for this exam. Open your request in My requests.", 409)
         if len(open_rows) >= MAX_OPEN_REQUESTS:
             raise BookingError(f'You have {MAX_OPEN_REQUESTS} open requests. Cancel one to add another.', 409)
         if con.execute('SELECT COUNT(*) AS n FROM booking_requests WHERE owner_hash=? AND created>?',
@@ -533,7 +529,7 @@ def create(path: Any, owner: str, data: dict, base_url: str, *, account_contact:
 
 
 def same_exam(a: dict, b: dict) -> bool:
-    """One open request per facility and exam: same service and exam text."""
+    """Match exam details when closing alternative requests after confirmation."""
     return (a.get('service') == b.get('service')
             and str(a.get('exam', '')).strip().casefold() == str(b.get('exam', '')).strip().casefold())
 

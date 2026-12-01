@@ -36,12 +36,15 @@ class RequestRuleTests(unittest.TestCase):
             row = booking.get_row(con, item['id'])
         self.assertAlmostEqual(row['link_expires'] - row['created'], 7 * 86400, delta=5)
 
-    def test_one_open_request_per_facility_and_exam(self):
-        self.make(key='one')
-        with self.assertRaisesRegex(booking.BookingError, 'already asked') as ctx:
-            self.make(key='two')
-        self.assertEqual(ctx.exception.status, 409)
-        self.make(key='three', exam='Shoulder')  # a different exam is allowed
+    def test_multiple_intentional_requests_for_same_facility_and_exam(self):
+        first = self.make(key='one')
+        second = self.make(key='two')
+        self.assertNotEqual(first['id'], second['id'])
+        self.assertEqual(self.make(key='two')['id'], second['id'])  # retry is not a new request
+        third = self.make(key='three')
+        self.assertNotIn(third['id'], (first['id'], second['id']))
+        with self.assertRaisesRegex(booking.BookingError, '3 open requests'):
+            self.make(key='four')
 
     def test_three_open_requests_at_most(self):
         for n in range(3):
