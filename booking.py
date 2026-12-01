@@ -212,9 +212,12 @@ def options(path: Any, key: str, offer_id: str = '') -> dict:
     with connection(path) as con:
         center = resolve_center(con, key)
         price_text = price_snapshot(con, key, offer_id)
+    import center_schedule
+    schedule=center_schedule.saved(key)
     return {
+        **(schedule or {}),
         'name': center['name'], 'location': center.get('area', ''),
-        'timezone': default_timezone(center),
+        'timezone': schedule['timezone'] if schedule else default_timezone(center),
         'price_text': price_text,
         'delivery': 'enabled' if booking_chat.enabled() else booking_delivery.mode(request_recipient(center)),
         'recipient_available': True,
@@ -234,7 +237,7 @@ def text_field(data: dict, field: str, limit: int) -> str:
     return value.strip()
 
 
-def validate(data: dict) -> dict:
+def validate(data: dict, working_hours=None) -> dict:
     name = data.get('first_name', '')
     if name:
         name = text_field(data, 'first_name', 80)
@@ -274,8 +277,14 @@ def validate(data: dict) -> dict:
                 raise ValueError()
         except (KeyError, TypeError, ValueError):
             raise BookingError('Choose a valid date.') from None
-        start = datetime(day.year, day.month, day.day,
-                         8 if slot['period'] == 'morning' else 12, tzinfo=ZoneInfo(zone))
+        if working_hours is not None:
+            import center_schedule
+            window=center_schedule.bounds(working_hours,day,slot['period'])
+            if not window:raise BookingError('The center is closed during a selected time. Refresh the available times.',409)
+            start=datetime.combine(day,window[0],ZoneInfo(zone))
+        else:
+            start = datetime(day.year, day.month, day.day,
+                             8 if slot['period'] == 'morning' else 12, tzinfo=ZoneInfo(zone))
         if start <= now or day > now.date() + timedelta(days=90):
             raise BookingError('Choose future times within the next 90 days.')
         item = {'date': raw, 'period': slot['period']}
@@ -442,7 +451,10 @@ def create(path: Any, owner: str, data: dict, base_url: str, *, account_contact:
         data = {**data, 'phone': mobile_accounts.booking_phone_for(con, owner)}
         if not data.get('timezone'):
             data['timezone'] = default_timezone(resolve_center(con, data.get('clinic_id', '')))
-    validated = validate(data)
+    import center_schedule
+    schedule=center_schedule.saved(data.get('clinic_id',''))
+    if schedule:data={**data,'timezone':schedule['timezone']}
+    validated = validate(data,schedule['working_hours'] if schedule else None)
     key = text_field(data, 'idempotency_key', 80)
     center_key = text_field(data, 'clinic_id', 200)
     owner_hash, key_hash = digest(owner), digest(key)
@@ -463,6 +475,9 @@ def create(path: Any, owner: str, data: dict, base_url: str, *, account_contact:
         # Recheck verification in the submission transaction.
         validated['phone'] = mobile_accounts.booking_phone_for(con, owner)
         center = resolve_center(con, center_key)
+        latest_schedule=center_schedule.saved(center_key)
+        if latest_schedule:
+            validated=validate({**data,'timezone':latest_schedule['timezone']},latest_schedule['working_hours'])
         recipient = request_recipient(center)
         inbox = verified_inbox(con, recipient) if center_email_is_listing(center, recipient) and not center.get('default_email_managed') else ''
         if not booking_chat.enabled() and booking_delivery.mode(inbox or recipient) == 'unavailable':

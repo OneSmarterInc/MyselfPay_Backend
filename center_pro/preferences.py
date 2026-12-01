@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 from rest_framework.exceptions import ValidationError
 from .models import WorkingHours
 
-PERIODS = {'morning': (time(8), time(12)), 'afternoon': (time(12), time(17))}
+PERIODS = {'morning': (time(0), time(12)), 'afternoon': (time(12), time(23,59,59))}
 def preference_bounds(center, preference):
     if not isinstance(preference, dict) or preference.get('period') not in PERIODS:
         raise ValidationError('Choose Morning or Afternoon.')
