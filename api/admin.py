@@ -301,7 +301,7 @@ class TwilioConfigurationForm(forms.ModelForm):
 
     class Meta:
         model = TwilioConfiguration
-        fields = ('api_key_sid', 'api_key_secret', 'account_sid', 'verify_service_sid', 'clear_secret')
+        fields = ('api_key_sid', 'api_key_secret', 'account_sid', 'verify_service_sid', 'sms_from', 'status_sms_enabled', 'clear_secret')
 
     def clean(self):
         data = super().clean()
@@ -310,6 +310,10 @@ class TwilioConfigurationForm(forms.ModelForm):
             if value and not re.fullmatch(prefix + r'[0-9a-fA-F]{32}', value):
                 self.add_error(field, 'Use a valid ' + prefix + ' SID (34 characters).')
             data[field] = value
+        sender=data.get('sms_from','').strip()
+        if sender and not re.fullmatch(r'\+[1-9][0-9]{7,14}',sender):self.add_error('sms_from','Enter an SMS-capable Twilio number including its + country code.')
+        if data.get('status_sms_enabled') and not sender:self.add_error('sms_from','Set the Twilio sender number before enabling status SMS.')
+        data['sms_from']=sender
         secret = data.get('api_key_secret', '')
         if secret and (len(secret) > 512 or any(ord(c) < 33 for c in secret)):
             self.add_error('api_key_secret', 'Enter the API secret without spaces or line breaks.')
@@ -318,7 +322,7 @@ class TwilioConfigurationForm(forms.ModelForm):
 
 class TwilioConfigurationAdmin(admin.ModelAdmin):
     form = TwilioConfigurationForm
-    fields = ('api_key_sid', 'api_key_secret', 'secret_status', 'account_sid', 'verify_service_sid', 'clear_secret', 'updated_at', 'updated_by')
+    fields = ('api_key_sid', 'api_key_secret', 'secret_status', 'account_sid', 'verify_service_sid', 'sms_from', 'status_sms_enabled', 'clear_secret', 'updated_at', 'updated_by')
     readonly_fields = ('secret_status', 'updated_at', 'updated_by')
     list_display = ('__str__', 'secret_status', 'updated_at', 'updated_by')
 

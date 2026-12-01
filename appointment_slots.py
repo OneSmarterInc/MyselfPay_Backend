@@ -39,7 +39,7 @@ def selected(payload, choice, check_future=True):
     return result
 
 
-def update(con, row, status, choice=None, reason=''):
+def update(con, row, status, choice=None, reason='', sms_details=None):
     if status not in ('scheduled', 'voicemail', 'unable'):
         raise booking.BookingError('Choose a valid outcome.')
     payload = booking.unpack(row)
@@ -66,7 +66,11 @@ def update(con, row, status, choice=None, reason=''):
         for ident in booking.close_other_requests(con, row):
             if queue is not None:
                 queue.append((ident, 'scheduled_elsewhere'))
-    return booking.get_row(con, row['id'])
+    updated=booking.get_row(con,row['id'])
+    if status in ('scheduled','unable'):
+        import patient_sms
+        patient_sms.enqueue(con,updated,'confirmed' if status=='scheduled' else 'declined',details=sms_details)
+    return updated
 
 
 def label(slot):
