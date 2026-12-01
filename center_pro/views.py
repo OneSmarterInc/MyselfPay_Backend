@@ -111,9 +111,11 @@ class RequestView(CenterView):
     sync_booking_requests = True
     def get(self, request, center_id, booking_id):
         self.membership(request, center_id)
-        item=get_object_or_404(BookingRequest.objects.select_related('slot','center'),pk=booking_id,center_id=center_id)
+        item=get_object_or_404(BookingRequest.objects.select_related('slot','center','confirmed_by'),pk=booking_id,center_id=center_id)
         data=dict(BookingSerializer(item).data)
-        data.update(patient_phone='',contact_hidden=item.status=='closed')
+        data.update(patient_phone='',contact_hidden=item.status=='closed',confirmed_appointment=None,confirmed_by=item.confirmed_by.get_full_name() or item.confirmed_by.email if item.confirmed_by_id else '')
+        if item.status=='confirmed' and item.slot_id and not item.slot.resource.startswith('Imported appointment '):
+            data['confirmed_appointment']={'starts_at':item.slot.starts_at,'ends_at':item.slot.ends_at,'timezone':item.center.timezone,'resource':item.slot.resource,'kind':'exact'}
         if item.legacy_id and item.center.directory_key and not data['contact_hidden']:
             import booking
             from .integration import DomainConnection
@@ -121,7 +123,22 @@ class RequestView(CenterView):
             except booking.BookingError:row=None
             if row and row['status'] not in ('cancelled','unable','expired'):
                 payload=booking.unpack(row)
-                if payload.get('clinic_id')==item.center.directory_key:data['patient_phone']=payload.get('phone','')
+                if payload.get('clinic_id')==item.center.directory_key:
+                    data['patient_phone']=payload.get('phone','')
+                    if item.status=='confirmed':
+                        if not data['confirmed_at'] and row['closed']:
+                            from datetime import datetime,timezone as utc_timezone
+                            data['confirmed_at']=datetime.fromtimestamp(row['closed'],utc_timezone.utc)
+                        if data['confirmed_appointment'] is None:
+                            from datetime import datetime
+                            from zoneinfo import ZoneInfo
+                            approved=payload.get('approved_slot') or {}
+                            if approved.get('date') and (approved.get('time') or approved.get('period') in ('morning','afternoon')):
+                                zone=approved.get('timezone') or payload.get('timezone') or item.center.timezone
+                                period=approved.get('period')
+                                start=approved.get('time') or ('08:00' if period=='morning' else '12:00')
+                                finish=('12:00' if period=='morning' else '17:00') if period else None
+                                data['confirmed_appointment']={'starts_at':datetime.fromisoformat(approved['date']+'T'+start).replace(tzinfo=ZoneInfo(zone)),'ends_at':datetime.fromisoformat(approved['date']+'T'+finish).replace(tzinfo=ZoneInfo(zone)) if finish else None,'timezone':zone,'resource':'','kind':'window' if period else 'exact'}
         return Response(data)
 
 class SlotsView(CenterView):

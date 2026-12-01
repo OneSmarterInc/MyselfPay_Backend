@@ -139,6 +139,25 @@ class ExistingRequestTests(TestCase):
         response=self.client.get(url)
         self.assertTrue(response.data['contact_hidden']);self.assertEqual(response.data['patient_phone'],'')
 
+    def test_confirmed_legacy_window_has_date_range_and_confirmation_timestamp(self):
+        approved={**self.payload['slots'][0],'timezone':'America/New_York','source':'preferred'}
+        self.db.execute("UPDATE booking_requests SET status='scheduled',closed=?,payload=? WHERE id=?",(time.time(),booking.pack({**self.payload,'approved_slot':approved}),'MSP-INTEGRATION'))
+        sync_requests(self.center);item=BookingRequest.objects.get(legacy_id='MSP-INTEGRATION')
+        data=self.client.get(f'/api/center-pro/centers/{self.center.pk}/requests/{item.pk}').data
+        self.assertEqual(data['confirmed_appointment']['kind'],'window')
+        self.assertEqual(data['confirmed_appointment']['starts_at'].hour,8)
+        self.assertEqual(data['confirmed_appointment']['ends_at'].hour,12)
+        self.assertIsNotNone(data['confirmed_at'])
+
+    def test_confirmed_exact_slot_reports_actual_start_end_and_resource(self):
+        sync_requests(self.center);item=BookingRequest.objects.get(legacy_id='MSP-INTEGRATION')
+        response=self.client.post(f'/api/center-pro/centers/{self.center.pk}/requests/{item.pk}/confirm',{'slot_id':self.slot.pk},format='json')
+        self.assertEqual(response.status_code,200,response.data)
+        data=self.client.get(f'/api/center-pro/centers/{self.center.pk}/requests/{item.pk}').data
+        self.assertEqual(data['confirmed_appointment']['starts_at'],self.slot.starts_at)
+        self.assertEqual(data['confirmed_appointment']['ends_at'],self.slot.ends_at)
+        self.assertEqual(data['confirmed_appointment']['resource'],'Actual scanner')
+
     def test_closed_legacy_request_cannot_be_confirmed(self):
         sync_requests(self.center);item=BookingRequest.objects.get(legacy_id='MSP-INTEGRATION')
         self.db.execute("UPDATE booking_requests SET status='cancelled' WHERE id=?",('MSP-INTEGRATION',))
