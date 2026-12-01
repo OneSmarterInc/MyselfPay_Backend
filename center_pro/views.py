@@ -111,7 +111,18 @@ class RequestView(CenterView):
     sync_booking_requests = True
     def get(self, request, center_id, booking_id):
         self.membership(request, center_id)
-        return Response(BookingSerializer(get_object_or_404(BookingRequest.objects.select_related('slot'), pk=booking_id, center_id=center_id)).data)
+        item=get_object_or_404(BookingRequest.objects.select_related('slot','center'),pk=booking_id,center_id=center_id)
+        data=dict(BookingSerializer(item).data)
+        data.update(patient_phone='',contact_hidden=item.status=='closed')
+        if item.legacy_id and item.center.directory_key and not data['contact_hidden']:
+            import booking
+            from .integration import DomainConnection
+            try:row=booking.get_row(DomainConnection(),item.legacy_id)
+            except booking.BookingError:row=None
+            if row and row['status'] not in ('cancelled','unable','expired'):
+                payload=booking.unpack(row)
+                if payload.get('clinic_id')==item.center.directory_key:data['patient_phone']=payload.get('phone','')
+        return Response(data)
 
 class SlotsView(CenterView):
     sync_booking_requests = True

@@ -126,6 +126,19 @@ class ExistingRequestTests(TestCase):
         self.assertEqual(result.status_code,200,result.data)
         row=self.db.execute('SELECT * FROM booking_requests WHERE id=?',('MSP-INTEGRATION',)).fetchone()
         self.assertEqual(row['status'],'scheduled');self.assertEqual(booking.unpack(row)['approved_slot']['time'],'09:00')
+    def test_request_detail_phone_is_scoped_and_hidden_after_closure(self):
+        self.db.execute('UPDATE booking_requests SET payload=? WHERE id=?',(booking.pack({**self.payload,'phone':'+15555550123'}),'MSP-INTEGRATION'))
+        sync_requests(self.center);item=BookingRequest.objects.get(legacy_id='MSP-INTEGRATION')
+        url=f'/api/center-pro/centers/{self.center.pk}/requests/{item.pk}'
+        response=self.client.get(url)
+        self.assertEqual(response.status_code,200,response.data)
+        self.assertEqual(response.data['patient_phone'],'+15555550123')
+        self.db.execute('UPDATE booking_requests SET payload=? WHERE id=?',(booking.pack({**self.payload,'clinic_id':'foreign','phone':'+15555550123'}),'MSP-INTEGRATION'))
+        self.assertEqual(self.client.get(url).data['patient_phone'],'')
+        self.db.execute("UPDATE booking_requests SET status='cancelled',payload=? WHERE id=?",(booking.pack({**self.payload,'phone':'+15555550123'}),'MSP-INTEGRATION'))
+        response=self.client.get(url)
+        self.assertTrue(response.data['contact_hidden']);self.assertEqual(response.data['patient_phone'],'')
+
     def test_closed_legacy_request_cannot_be_confirmed(self):
         sync_requests(self.center);item=BookingRequest.objects.get(legacy_id='MSP-INTEGRATION')
         self.db.execute("UPDATE booking_requests SET status='cancelled' WHERE id=?",('MSP-INTEGRATION',))
