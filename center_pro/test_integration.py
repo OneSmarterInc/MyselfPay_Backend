@@ -138,6 +138,8 @@ class ExistingRequestTests(TestCase):
         self.db.execute("UPDATE booking_requests SET status='cancelled',payload=? WHERE id=?",(booking.pack({**self.payload,'phone':'+15555550123'}),'MSP-INTEGRATION'))
         response=self.client.get(url)
         self.assertTrue(response.data['contact_hidden']);self.assertEqual(response.data['patient_phone'],'')
+        self.assertEqual(response.data['closed_status'],'cancelled')
+        self.assertIsNone(response.data['closed_at'])
 
     def test_confirmed_legacy_window_has_date_range_and_confirmation_timestamp(self):
         approved={**self.payload['slots'][0],'timezone':'America/New_York','source':'preferred'}

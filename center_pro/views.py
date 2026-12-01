@@ -116,15 +116,23 @@ class RequestView(CenterView):
         data.update(patient_phone='',contact_hidden=item.status=='closed',confirmed_appointment=None,confirmed_by=item.confirmed_by.get_full_name() or item.confirmed_by.email if item.confirmed_by_id else '')
         if item.status=='confirmed' and item.slot_id and not item.slot.resource.startswith('Imported appointment '):
             data['confirmed_appointment']={'starts_at':item.slot.starts_at,'ends_at':item.slot.ends_at,'timezone':item.center.timezone,'resource':item.slot.resource,'kind':'exact'}
-        if item.legacy_id and item.center.directory_key and not data['contact_hidden']:
+        data.update(closed_status='closed' if item.status=='closed' else '',closed_reason='',closed_at=None)
+        if item.legacy_id and item.center.directory_key:
             import booking
             from .integration import DomainConnection
             try:row=booking.get_row(DomainConnection(),item.legacy_id)
             except booking.BookingError:row=None
-            if row and row['status'] not in ('cancelled','unable','expired'):
+            if row:
                 payload=booking.unpack(row)
                 if payload.get('clinic_id')==item.center.directory_key:
-                    data['patient_phone']=payload.get('phone','')
+                    if not data['contact_hidden'] and row['status'] not in ('cancelled','unable','expired'):
+                        data['patient_phone']=payload.get('phone','')
+                    if item.status=='closed':
+                        data['closed_status']=row['status'] if row['status'] in ('cancelled','unable','expired') else 'expired'
+                        data['closed_reason']=payload.get('closed_reason','')
+                        from datetime import datetime,timezone as utc_timezone
+                        closed_time=row['closed'] or (row['link_expires'] if data['closed_status']=='expired' else None)
+                        data['closed_at']=datetime.fromtimestamp(closed_time,utc_timezone.utc) if closed_time else None
                     if item.status=='confirmed':
                         if not data['confirmed_at'] and row['closed']:
                             from datetime import datetime,timezone as utc_timezone
