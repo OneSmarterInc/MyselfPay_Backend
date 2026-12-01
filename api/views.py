@@ -581,6 +581,29 @@ class ProfileView(ResourceView):
             return Response({'error': str(error)}, status=error.status)
 
 
+class NotificationsView(ResourceView):
+    permission_classes = [AccountMemberOnly]
+
+    def get(self, request):
+        now = time.time()
+        with core.connect(database()) as con:
+            rows = con.execute("""SELECT * FROM booking_requests WHERE owner_hash=?
+                ORDER BY CASE WHEN status IN ('requested','voicemail') AND link_expires<=?
+                THEN link_expires ELSE COALESCE(closed,created) END DESC,id DESC LIMIT 20""",
+                (booking.digest(request.auth['id']), now)).fetchall()
+            items = []
+            for row in rows:
+                item = booking.receipt(row, con)
+                expired = item['status'] in ('requested', 'voicemail') and row['link_expires'] <= now
+                if expired:
+                    item['status'] = 'expired'
+                items.append({key: item.get(key) for key in (
+                    'id', 'clinic_name', 'service', 'exam', 'status', 'closed_reason',
+                    'approved_slot', 'tracking_token') } | {
+                    'updated_at': row['link_expires'] if expired else row['closed'] or row['created']})
+        return Response({'notifications': items})
+
+
 class DashboardView(ResourceView):
     permission_classes = [AccountMemberOnly]
 

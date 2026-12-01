@@ -30,6 +30,7 @@ urlpatterns = [
     path('api/logout', views.LogoutView.as_view(), name='logout'),
     re_path(r'^api/password/(?P<action>code|verify|reset)$', views.PasswordView.as_view()),
     path('api/password', views.PasswordView.as_view(), name='password'),
+    path('api/notifications', views.NotificationsView.as_view(), name='notifications'),
     path('api/dashboard', views.DashboardView.as_view(), name='dashboard'),
     path('api/account/forget', views.ForgetMeView.as_view(), name='forget-me'),
     re_path(r'^api/account/mobile/(?P<action>code|verify)$', views.AccountPhoneView.as_view(), name='account-mobile'),
