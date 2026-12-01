@@ -264,6 +264,24 @@ class CompleteWorkflowTests(TestCase):
         self.assertEqual(self.client.post(url,{'slot_id':outside.id},format='json').status_code,409)
         self.assertEqual(self.client.post(url,{'slot_id':inside.id},format='json').status_code,200)
 
+    def test_empty_preferred_window_exposes_bounds_and_accepts_added_slot(self):
+        from .preferences import preference_bounds
+        raw,link=self.patient_link()
+        preferences=[{'date':'2099-11-23','period':'morning'},{'date':'2099-11-23','period':'afternoon'},{'date':'2099-11-24','period':'morning'}]
+        response=self.client.post('/api/center-pro/patient/'+raw,{'patient_name':'Sample','preferences':preferences},format='json')
+        self.assertEqual(response.status_code,201,response.data);link.refresh_from_db()
+        groups=self.client.get(self.prefix+f'/slots?booking_id={link.booking_id}').data
+        self.assertTrue(groups[0]['can_add_slot']);self.assertEqual(groups[0]['slots'],[])
+        begin,end=preference_bounds(self.center,preferences[0])
+        self.assertEqual(groups[0]['starts_at'],begin);self.assertEqual(groups[0]['ends_at'],end)
+        added=self.client.post(self.prefix+'/availability',{'starts_at':begin.isoformat(),'ends_at':(begin+timedelta(minutes=30)).isoformat(),'resource':'CT scanner'},format='json')
+        self.assertEqual(added.status_code,201,added.data)
+        groups=self.client.get(self.prefix+f'/slots?booking_id={link.booking_id}').data
+        self.assertEqual(groups[0]['slots'][0]['id'],added.data['id'])
+        self.assertTrue(groups[0]['slots'][0]['selectable'])
+        confirmed=self.client.post(self.prefix+f'/requests/{link.booking_id}/confirm',{'slot_id':added.data['id']},format='json')
+        self.assertEqual(confirmed.status_code,200,confirmed.data)
+
     def test_period_validation_and_working_hours_clipping(self):
         from .full_views import PatientInput
         from .preferences import preference_bounds

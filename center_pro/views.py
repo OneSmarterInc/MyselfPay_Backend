@@ -133,6 +133,7 @@ class SlotsView(CenterView):
                         group['detail']=' '.join(str(item) for item in error.detail) if isinstance(error.detail,(list,tuple)) else str(error.detail)
                         groups.append(group)
                         continue
+                    group.update({'starts_at':begin,'ends_at':end,'can_add_slot':end>timezone.now()})
                     page_value=request.query_params.get(f'preference_page_{index}','1')
                     if not page_value.isascii() or not page_value.isdecimal() or len(page_value)>8 or int(page_value)<1:
                         raise ValidationError('Provide a valid preference page.')
