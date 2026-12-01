@@ -517,8 +517,6 @@ def create(path: Any, owner: str, data: dict, base_url: str, *, account_contact:
             raise BookingError('This submission key was already used for different details.', 409)
         con.execute('INSERT INTO center_request_routes(request_id,clinic_id,email_hash) VALUES(?,?,?) ON CONFLICT(request_id) DO NOTHING',
                     (row['id'], center_key, digest(payload['recipient'].strip().lower())))
-        import patient_sms
-        patient_sms.enqueue(con,row,'submitted',base_url)
         if booking_chat.enabled():
             booking_chat.enqueue(con, row)
         elif booking_delivery.enabled():

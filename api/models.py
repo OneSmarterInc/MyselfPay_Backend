@@ -72,8 +72,6 @@ class TwilioConfiguration(models.Model):
     api_key_sid = models.CharField(max_length=34, blank=True, verbose_name='API Key SID (SK)')
     account_sid = models.CharField(max_length=34, blank=True, verbose_name='Account SID (AC)')
     verify_service_sid = models.CharField(max_length=34, blank=True, verbose_name='Verify Service SID (VA)')
-    sms_from = models.CharField(max_length=16, blank=True, verbose_name='SMS sender number', help_text='Your SMS-capable Twilio number including country code, such as +15551234567.')
-    status_sms_enabled = models.BooleanField(default=False, verbose_name='Send request status SMS')
     secret_encrypted = models.TextField(blank=True, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
     updated_by = models.CharField(max_length=150, blank=True, editable=False)

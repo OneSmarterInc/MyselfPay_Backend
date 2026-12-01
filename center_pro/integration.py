@@ -100,7 +100,7 @@ def confirm_existing(booking_request,slot):
         from .services import Conflict
         raise Conflict('This request has already closed. Refresh the queue.')
     at=slot.starts_at.astimezone(ZoneInfo(booking_request.center.timezone))
-    row=appointment_slots.update(db,row,'scheduled',{'date':at.strftime('%Y-%m-%d'),'time':at.strftime('%H:%M')},sms_details={'ends_at':slot.ends_at.isoformat()})
+    row=appointment_slots.update(db,row,'scheduled',{'date':at.strftime('%Y-%m-%d'),'time':at.strftime('%H:%M')})
     booking_chat.enqueue(db,row)
 
 

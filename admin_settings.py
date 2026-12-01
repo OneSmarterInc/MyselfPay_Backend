@@ -19,8 +19,6 @@ def twilio_configuration():
         'api_key_secret': (secret_cipher().decrypt(row.secret_encrypted.encode()).decode() if row and row.secret_encrypted else '') or os.getenv('TWILIO_API_KEY_SECRET', os.getenv('CLIENTSECERT', '')),
         'account_sid': (row.account_sid if row else '') or os.getenv('TWILIO_ACCOUNT_SID', ''),
         'verify_service_sid': (row.verify_service_sid if row else '') or os.getenv('TWILIO_VERIFY_SERVICE_SID', ''),
-        'sms_from': (row.sms_from if row else '') or os.getenv('TWILIO_SMS_FROM',''),
-        'status_sms_enabled': bool(row and row.status_sms_enabled),
     }
 
 
