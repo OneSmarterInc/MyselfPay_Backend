@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone as dt_timezone
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
-from email.utils import make_msgid, parseaddr, parsedate_to_datetime
+from email.utils import make_msgid, parseaddr, parsedate_to_datetime, getaddresses
 import hashlib
 import imaplib
 import json
@@ -39,6 +39,7 @@ import core
 
 
 def mailer_view(site, request):
+    if request.method == 'GET':refresh_main_contacts_if_needed()
     mailbox = MailerMailbox.objects.filter(pk=1).first() or MailerMailbox(pk=1)
     audience = request.POST.get('audience_filter', 'all') if request.POST.get('action') == 'preview' else request.GET.get('audience', 'all')
     audience = audience if audience in ('all', 'sent', 'replied', 'other', 'never', 'no_reply', 'unsubscribed') else 'all'
@@ -100,7 +101,7 @@ def mailer_view(site, request):
             for n, contact in enumerate(page)]
     return TemplateResponse(request, 'admin/mailer.html', {**site.each_context(request), 'title': 'Mailer',
         'compose': compose, 'mailbox_form': mailbox_form, 'mailbox': mailbox, 'rows': rows, 'page': page,
-        'total': page.paginator.count, 'email_search': email_search, 'audience': audience, 'suppression_count':MailerSuppression.objects.count(), 'all_matching': (request.POST.get('select_all_filtered') in ('1','on','true') if request.method == 'POST' else request.GET.get('all_matching') == '1'), 'templates': MailerTemplate.objects.order_by('name'),
+        'directory_email_total':MailerContact.objects.filter(active=True).count(), 'total': page.paginator.count, 'email_search': email_search, 'audience': audience, 'suppression_count':MailerSuppression.objects.count(), 'all_matching': (request.POST.get('select_all_filtered') in ('1','on','true') if request.method == 'POST' else request.GET.get('all_matching') == '1'), 'templates': MailerTemplate.objects.order_by('name'),
         'campaigns': MailerCampaign.objects.annotate(recipient_count=Count('messages')).order_by('-created_at')[:10]})
 
 
@@ -144,31 +145,71 @@ def message_view(site, request, ident):
         'body': personalize(item.campaign.body, item), 'replies': replies})
 
 
+def directory_email(value):
+    """Choose one valid listed address; never combine recipients or invent an email."""
+    text=str(value or '').strip()
+    if text.casefold() in ('','null','none','n/a','not found'):return ''
+    candidates=[address for _,address in getaddresses([text.replace(';',',')])]
+    candidates+=re.findall(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}",text)
+    for candidate in candidates:
+        address=candidate.strip().casefold()
+        try:validate_email(address)
+        except ValidationError:continue
+        return address
+    return ''
+
+
 def sync_contacts():
-    """One center/email per row, preserving shared addresses and import order."""
+    """Refresh center rows from the main table, retaining contact IDs and message history."""
     from directory_policy import visible_sql
-    predicate, policy_params = visible_sql('e.payload')
     with core.connect(settings.DOMAIN_DATABASE) as db:
-        rows = db.execute('''SELECT e.entry_key, e.payload, h.first_created FROM entries e JOIN
-            (SELECT entry_key,MIN(b.created) AS first_created FROM entries x
-             JOIN batches b ON b.id=x.batch_id WHERE b.status='published' GROUP BY entry_key) h
-            ON h.entry_key=e.entry_key WHERE e.batch_id=? AND '''+predicate, (core.active_batch(db),*policy_params)).fetchall()
-    contacts = []
-    for row in rows:
-        entry = json.loads(row['payload'])
-        address = str(entry.get('email') or '').strip().casefold()
-        try:
-            validate_email(address)
-        except ValidationError:
-            continue
-        contacts.append((row['entry_key'], address, str(entry.get('name') or 'Unnamed center')[:300],
-                         datetime.fromtimestamp(row['first_created'], dt_timezone.utc), str(entry.get('city') or entry.get('area') or '')[:200], str(entry.get('state') or entry.get('states') or '')[:100]))
+        source=db.execute("SELECT value FROM settings WHERE key='directory-source'").fetchone()
+        main=bool(source and source['value']=='myselfpay_main_data')
+        version=core.active_batch(db)
+        if main:
+            rows=db.execute("""SELECT m.*, h.first_created FROM myselfpay_main_data m LEFT JOIN
+                (SELECT entry_key,MIN(b.created) AS first_created FROM entries x JOIN batches b ON b.id=x.batch_id
+                 WHERE b.status='published' GROUP BY entry_key) h ON h.entry_key=m.entry_key""").fetchall()
+            fallback=db.execute("SELECT MIN(created) AS stamp FROM batches WHERE source_name='myselfpay_main_data' AND status='published'").fetchone()['stamp']
+        else:
+            predicate,params=visible_sql('e.payload')
+            rows=db.execute("""SELECT e.entry_key,e.payload,h.first_created FROM entries e JOIN
+                (SELECT entry_key,MIN(b.created) AS first_created FROM entries x JOIN batches b ON b.id=x.batch_id
+                 WHERE b.status='published' GROUP BY entry_key) h ON h.entry_key=e.entry_key
+                 WHERE e.batch_id=? AND """+predicate,(version,*params)).fetchall()
+            fallback=None
+    contacts=[]
+    for raw in rows:
+        row=dict(raw)
+        if main:
+            key=row['entry_key'] or 'main-'+row['record_key']
+            entry={'name':row['center_name'],'email':row['center_email'],'state':row['center_state']}
+        else:key=row['entry_key'];entry=json.loads(row['payload'])
+        address=directory_email(entry.get('email'))
+        if not address:continue
+        stamp=datetime.fromtimestamp(row['first_created'] or fallback,dt_timezone.utc) if row['first_created'] or fallback else timezone.now()
+        contacts.append((key,address,str(entry.get('name') or 'Unnamed center')[:300],stamp,
+                         str(entry.get('city') or entry.get('area') or '')[:200],str(entry.get('state') or entry.get('states') or '')[:100]))
     with transaction.atomic():
         MailerContact.objects.update(active=False)
-        for key, address, name, stamp, city, state in contacts:
-            MailerContact.objects.update_or_create(center_key=key, email=address, defaults={
-                'centers': [name], 'imported_at': stamp, 'active': True, 'city':city, 'state':state})
+        MailerContact.objects.bulk_create([
+            MailerContact(center_key=key,email=address,centers=[name],imported_at=stamp,active=True,city=city,state=state)
+            for key,address,name,stamp,city,state in contacts
+        ],update_conflicts=True,unique_fields=['center_key','email'],
+          update_fields=['centers','imported_at','active','city','state'],batch_size=250)
+    if main:
+        with core.connect(settings.DOMAIN_DATABASE) as db:
+            db.execute("INSERT INTO settings(key,value) VALUES('mailer-main-source-version',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",('v2:'+str(version),))
     return len(contacts)
+
+
+def refresh_main_contacts_if_needed():
+    with core.connect(settings.DOMAIN_DATABASE) as db:
+        source=db.execute("SELECT value FROM settings WHERE key='directory-source'").fetchone()
+        if not source or source['value']!='myselfpay_main_data':return
+        version='v2:'+str(core.active_batch(db))
+        saved=db.execute("SELECT value FROM settings WHERE key='mailer-main-source-version'").fetchone()
+    if not saved or saved['value']!=version:sync_contacts()
 
 
 
