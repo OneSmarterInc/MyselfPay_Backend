@@ -38,3 +38,27 @@ class ScraperDateTests(unittest.TestCase):
         with patch.object(module,'settings',SimpleNamespace(DOMAIN_DATABASE=self.path)):
             module.install(None,None);module.install(None,None)
         with core.connect(self.path) as db:self.assertIn('scraper_date',{c[0] for c in db.execute('SELECT * FROM myselfpay_main_data LIMIT 0').description})
+
+    def test_new_row_cannot_steal_later_existing_center_key(self):
+        main_data.run(self.write('12/01/2026'),self.path,apply=True,publish_rows=True)
+        with core.connect(self.path) as db:
+            owner=dict(db.execute('SELECT * FROM myselfpay_main_data').fetchone())
+            # Force the unmatched row before the owner, reproducing the AWS failure.
+            db.execute('UPDATE myselfpay_main_data SET record_key=? WHERE record_key=?',('z-owner',owner['record_key']))
+            db.execute('INSERT INTO myselfpay_main_data(record_key,center_name,center_state,center_zip,center_email,center_price) VALUES(?,?,?,?,?,?)',('a-new',owner['center_name'],owner['center_state'],'45203',owner['center_email'],'MRI starts at $500'))
+            result=main_data.publish(db)
+        self.assertEqual(result['published_centers'],2)
+        with core.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT entry_key FROM myselfpay_main_data WHERE record_key=?',('z-owner',)).fetchone()['entry_key'],owner['entry_key'])
+            self.assertEqual(db.execute('SELECT entry_key FROM myselfpay_main_data WHERE record_key=?',('a-new',)).fetchone()['entry_key'],'main-a-new')
+            self.assertEqual(main_data.publish(db)['published_centers'],2)
+
+    def test_hidden_owner_keeps_key_reserved(self):
+        main_data.run(self.write(),self.path,apply=True,publish_rows=True)
+        with core.connect(self.path) as db:
+            owner=dict(db.execute('SELECT * FROM myselfpay_main_data').fetchone())
+            db.execute('UPDATE myselfpay_main_data SET center_email=NULL,center_price=NULL')
+            db.execute('INSERT INTO myselfpay_main_data(record_key,center_name,center_state,center_zip,center_email) VALUES(?,?,?,?,?)',('new-hidden-owner',owner['center_name'],owner['center_state'],owner['center_zip'],'new@example.test'))
+            result=main_data.publish(db)
+        self.assertEqual(result['published_centers'],1)
+        with core.connect(self.path) as db:self.assertEqual(db.execute('SELECT entry_key FROM myselfpay_main_data WHERE record_key=?',('new-hidden-owner',)).fetchone()['entry_key'],'main-new-hidden-owner')

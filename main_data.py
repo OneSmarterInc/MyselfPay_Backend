@@ -102,6 +102,9 @@ def publish(db):
     for key, entry in old.items():
         for state in re.split(r'[;,]', entry.get('states','')):
             matches[(entry.get('name','').strip().casefold(), state.strip().upper())].append(key)
+    # An unmapped row must never borrow a key already owned by another main row,
+    # even when that owner sorts later or is currently hidden from publication.
+    reserved = {r['entry_key'] for r in rows if r['entry_key']}
     used = set()
     mapped = []
     for raw in rows:
@@ -111,7 +114,7 @@ def publish(db):
         entry = row_entry(row)
         key = row['entry_key']
         if not key:
-            candidates = [k for k in matches[(entry['name'].strip().casefold(),entry['states'])] if k not in used]
+            candidates = [k for k in matches[(entry['name'].strip().casefold(),entry['states'])] if k not in used and k not in reserved]
             exact = [k for k in candidates if (old[k].get('zip_codes') or old[k].get('zip') or '') == entry['zip_codes']]
             candidates = exact or candidates
             key = candidates[0] if len(candidates)==1 else 'main-' + row['record_key']
