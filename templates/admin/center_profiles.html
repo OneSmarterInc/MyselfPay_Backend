@@ -1,5 +1,36 @@
 {% extends "admin/base_site.html" %}
+{% load static %}
 {% block content_title %}{% endblock %}
-{% block content %}<div class="sp-page-heading"><div><span class="sp-eyebrow">DIRECTORY</span><h1>Center info changes</h1><p>{{ items|length }} {{ status }}. Approve publishes the change to the app now. The previous directory version is kept. An approved address updates the text only. Distance search keeps the old map point until the address is geocoded.</p></div><div><a class="sp-button" href="{% url 'admin:center_profiles' %}">Pending</a> <a class="sp-button" href="{% url 'admin:center_profiles' %}?status=approved">Approved</a> <a class="sp-button" href="{% url 'admin:center_profiles' %}?status=rejected">Rejected</a></div></div>
-{% if messages %}<ul class="messagelist">{% for message in messages %}<li class="{{ message.tags }}">{{ message }}</li>{% endfor %}</ul>{% endif %}
-<section class="sp-panel"><div class="sp-table-scroll"><table class="sp-user-table"><thead><tr><th>Center</th><th>Field</th><th>Current</th><th>New value</th><th>Sent</th><th>Status</th><th>Actions</th></tr></thead><tbody>{% for item in items %}<tr><td><strong>{{ item.center }}</strong><br>{{ item.entry_key }}</td><td>{{ item.label }}</td><td>{{ item.old_value|default:"Not listed" }}</td><td><strong>{{ item.value }}</strong></td><td>{{ item.sent_text }}</td><td><span class="sp-status">{{ item.status }}</span>{% if item.decided_by %}<br>{{ item.decided_by }}{% endif %}{% if item.decided_text %}<br>{{ item.decided_text }}{% endif %}</td><td>{% if item.status == 'pending' %}<form method="post" class="sp-review-actions">{% csrf_token %}<input type="hidden" name="id" value="{{ item.id }}"><button class="sp-review-button sp-review-approve" name="action" value="approve" type="submit">Approve</button> <button class="sp-review-button sp-review-reject" name="action" value="reject" type="submit">Reject</button></form>{% endif %}</td></tr>{% empty %}<tr><td colspan="7">Nothing here.</td></tr>{% endfor %}</tbody></table></div></section>{% endblock %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'selfpay-admin/profile-review.css' %}">{% endblock %}
+{% block content %}
+<div class="sp-profile-review">
+  <div class="sp-page-heading">
+    <div><h1>Center info changes</h1><p>{{ items|length }} {{ status }}. Review submitted center details. Approved changes are published to the directory.</p></div>
+    <nav class="sp-profile-filters" aria-label="Filter center changes">
+      <a class="sp-button" href="{% url 'admin:center_profiles' %}"{% if status == 'pending' %} aria-current="page"{% endif %}>Pending</a>
+      <a class="sp-button" href="{% url 'admin:center_profiles' %}?status=approved"{% if status == 'approved' %} aria-current="page"{% endif %}>Approved</a>
+      <a class="sp-button" href="{% url 'admin:center_profiles' %}?status=rejected"{% if status == 'rejected' %} aria-current="page"{% endif %}>Rejected</a>
+    </nav>
+  </div>
+  <section class="sp-panel">
+    <table class="sp-user-table sp-profile-table">
+      <caption class="sr-only">Center information changes and review actions</caption>
+      <colgroup><col class="sp-col-center"><col class="sp-col-field"><col class="sp-col-current"><col class="sp-col-new"><col class="sp-col-sent"><col class="sp-col-status"><col class="sp-col-actions"></colgroup>
+      <thead><tr><th scope="col">Center</th><th scope="col">Field</th><th scope="col">Current</th><th scope="col">New value</th><th scope="col">Sent</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+      <tbody>
+        {% for item in items %}
+        <tr>
+          <td data-label="Center"><strong>{{ item.center }}</strong></td>
+          <td data-label="Field">{{ item.label }}</td>
+          <td data-label="Current">{{ item.old_value|default:"Not listed" }}</td>
+          <td data-label="New value" class="sp-profile-value"><strong>{{ item.value }}</strong></td>
+          <td data-label="Sent"><time>{{ item.sent_text }}</time></td>
+          <td data-label="Status"><span class="sp-status">{{ item.status }}</span>{% if item.decided_by %}<span class="sp-profile-meta">{{ item.decided_by }}</span>{% endif %}{% if item.decided_text %}<span class="sp-profile-meta">{{ item.decided_text }}</span>{% endif %}</td>
+          <td data-label="Actions">{% if item.status == 'pending' %}<form method="post" class="sp-review-actions">{% csrf_token %}<input type="hidden" name="id" value="{{ item.id }}"><button class="sp-review-button sp-review-approve" name="action" value="approve" type="submit">Approve</button><button class="sp-review-button sp-review-reject" name="action" value="reject" type="submit">Reject</button></form>{% else %}<span class="sp-profile-meta">Reviewed</span>{% endif %}</td>
+        </tr>
+        {% empty %}<tr class="sp-profile-empty"><td colspan="7">No {{ status }} center changes.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </section>
+</div>
+{% endblock %}

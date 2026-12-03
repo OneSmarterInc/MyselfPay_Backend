@@ -1,0 +1,28 @@
+/* Scoped to center profile approvals; other admin tables retain their layout. */
+.sp-profile-review{min-width:0;width:100%}
+.sp-profile-review .sp-page-heading{display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap}
+.sp-profile-review .sp-page-heading>div{flex:1 1 360px}
+.sp-profile-review .sp-page-heading p{margin:0;max-width:68ch}
+.sp-profile-filters{display:flex;gap:8px;flex-wrap:wrap}
+.sp-profile-filters a.sp-button{padding:12px 16px;min-width:88px}
+.sp-profile-review .sp-panel{overflow:hidden}
+.sp-profile-review .sp-profile-table{table-layout:fixed;width:100%;min-width:0;max-width:100%}
+.sp-profile-table .sp-col-center{width:20%}.sp-profile-table .sp-col-field{width:8%}.sp-profile-table .sp-col-current{width:12%}.sp-profile-table .sp-col-new{width:20%}.sp-profile-table .sp-col-sent{width:14%}.sp-profile-table .sp-col-status{width:11%}.sp-profile-table .sp-col-actions{width:15%}
+.sp-profile-review .sp-profile-table th,.sp-profile-review .sp-profile-table td{padding:16px 12px;min-width:0;white-space:normal;word-break:normal;overflow-wrap:anywhere;box-sizing:border-box}
+.sp-profile-review .sp-profile-table thead th{letter-spacing:.3px;font-size:11px}
+.sp-profile-review .sp-profile-table .sp-status{display:inline-block;white-space:nowrap;overflow-wrap:normal;max-width:100%}
+.sp-profile-meta{display:block;margin-top:5px;color:var(--sp-muted,#596577);font-size:12px;overflow-wrap:anywhere}
+.sp-profile-review .sp-review-actions{display:flex;flex-wrap:wrap;gap:8px;min-width:0;margin:0}
+.sp-profile-review .sp-review-actions .sp-review-button{min-width:0;min-height:44px;padding:10px 12px;flex:1 1 80px;white-space:nowrap}
+@media(max-width:1000px){.sp-profile-review .sp-profile-table th,.sp-profile-review .sp-profile-table td{padding:14px 8px}.sp-profile-table .sp-col-center{width:18%}.sp-profile-table .sp-col-new{width:19%}.sp-profile-table .sp-col-actions{width:18%}}
+@media(max-width:760px){
+ .sp-profile-review .sp-page-heading>div{flex-basis:auto}.sp-profile-filters{width:100%}.sp-profile-filters a.sp-button{flex:1;min-width:0;padding:12px 8px}
+ .sp-profile-table,.sp-profile-table tbody,.sp-profile-table tr{display:block;width:100%}.sp-profile-table colgroup,.sp-profile-table thead{display:none}
+ .sp-profile-review .sp-profile-table tbody tr{padding:16px;border-bottom:1px solid var(--sp-line,#e1e5eb)}
+ .sp-profile-review .sp-profile-table td{display:grid;grid-template-columns:80px minmax(0,1fr);gap:12px;width:100%;padding:8px 0;border:0}
+ .sp-profile-table td::before{content:attr(data-label);color:var(--sp-muted,#596577);font-size:12px;font-weight:600}
+ .sp-profile-table td[data-label=Center]{display:block;font-size:15px;padding-top:0;padding-bottom:12px}.sp-profile-table td[data-label=Center]::before{display:none}
+ .sp-profile-review .sp-profile-table .sp-status{justify-self:start}.sp-profile-table td[data-label=Status] .sp-profile-meta{grid-column:2;margin:0}
+ .sp-profile-review .sp-review-actions{flex-direction:row;align-items:stretch}.sp-profile-review .sp-review-actions .sp-review-button{flex:1 1 70px}
+ .sp-profile-review .sp-profile-table .sp-profile-empty td{display:block}.sp-profile-empty td::before{display:none}
+}
