@@ -1,5 +1,6 @@
 """Exact eight-column CSV storage and atomic publication to the existing catalog."""
 import csv
+import datetime as dt
 import hashlib
 import json
 import re
@@ -11,6 +12,7 @@ from pathlib import Path
 import core
 
 FIELDS = ('center_name', 'center_state', 'center_zip', 'center_address', 'center_website', 'center_email', 'center_phone_no', 'center_price')
+STORAGE_FIELDS = FIELDS + ('scraper_date',)
 CODES = set('AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY AS GU MP PR VI'.split())
 
 PUBLICATION_POLICY = 'email-or-price-v1'
@@ -31,12 +33,21 @@ def read_csv(filename):
     occurrences = Counter()
     with open(filename, encoding='utf-8-sig', newline='') as stream:
         reader = csv.DictReader(stream)
-        if tuple(reader.fieldnames or ()) != FIELDS:
-            raise ValueError('CSV headers must be exactly: ' + ','.join(FIELDS))
+        headers = tuple(reader.fieldnames or ())
+        if headers not in (FIELDS, STORAGE_FIELDS):
+            raise ValueError('CSV headers must be exactly: ' + ','.join(FIELDS) + ' (optionally followed by scraper_date)')
         for number, raw in enumerate(reader, 2):
             if None in raw or any(v is None for v in raw.values()):
                 raise ValueError(f'Invalid CSV column count on row {number}')
             row = {key: None if not raw[key].strip() or raw[key].strip().casefold() == 'null' else raw[key] for key in FIELDS}
+            if 'scraper_date' in headers:
+                value = raw['scraper_date'].strip()
+                try:
+                    parsed = dt.datetime.strptime(value, '%m/%d/%Y')
+                    if parsed.strftime('%m/%d/%Y') != value: raise ValueError()
+                except ValueError:
+                    raise ValueError(f'Expected scraper_date in MM/DD/YYYY format on CSV row {number}') from None
+                row['scraper_date'] = value
             state = row['center_state'] or ''
             if not re.fullmatch(r'[^;]+ [A-Z]{2}', state) or state[-2:] not in CODES:
                 raise ValueError(f'Expected one state per row on CSV row {number}')
@@ -74,7 +85,7 @@ def row_entry(row):
                  mri='\n'.join(grouped['mri']).strip(), ct='\n'.join(grouped['ct']).strip(),
                  other='\n'.join(grouped['other']).strip(),
                  main_data_record_key=row['record_key'], price_verification='unverified', workbook_prices=True,
-                 main_data_values={key:row[key] for key in FIELDS})
+                 main_data_values={key:row.get(key) for key in STORAGE_FIELDS})
     # A state-only record must not be located at an invented city or ZIP.
     entry['locations'] = [{'city':'', 'state':state, 'zip':z} for z in zips]
     entry, _ = enrich(entry)
@@ -129,7 +140,7 @@ def publish(db):
     db.execute("INSERT INTO settings(key,value) VALUES('active_batch',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(version,))
     db.execute('INSERT INTO publish_events(batch_id,previous_batch,created,action) VALUES(?,?,?,?)',(version,previous,time.time(),'publish'))
     # Separate marker supports no-op repeat publication without colliding with historical batch hashes.
-    db.execute("INSERT INTO settings(key,value) VALUES('main-data-published-hash',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(core.digest([PUBLICATION_POLICY, sorted((dict(r)['record_key'], [dict(r)[k] for k in FIELDS]) for r in rows)]),))
+    db.execute("INSERT INTO settings(key,value) VALUES('main-data-published-hash',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(core.digest([PUBLICATION_POLICY, sorted((dict(r)['record_key'], [dict(r).get(k) for k in STORAGE_FIELDS]) for r in rows)]),))
     return {**report,'batch':version,'publication_changed':True}
 
 
@@ -140,8 +151,10 @@ def run(filename, path, *, apply=False, replace=False, publish_rows=False, backu
             if isinstance(db,sqlite3.Connection): db.execute('BEGIN IMMEDIATE')
             else: db.execute('LOCK TABLE myselfpay_main_data IN SHARE ROW EXCLUSIVE MODE')
         old = {r['record_key']:dict(r) for r in db.execute('SELECT * FROM myselfpay_main_data').fetchall()}
+        for row in incoming:
+            row.setdefault('scraper_date', old.get(row['record_key'], {}).get('scraper_date'))
         keys={row['record_key'] for row in incoming}
-        changed=[row for row in incoming if row['record_key'] not in old or any(old[row['record_key']][key]!=row[key] for key in FIELDS)]
+        changed=[row for row in incoming if row['record_key'] not in old or any(old[row['record_key']].get(key)!=row[key] for key in STORAGE_FIELDS)]
         stale=set(old)-keys if replace else set()
         report={'csv_rows':len(incoming),'new_rows':sum(r['record_key'] not in old for r in incoming),'changed_rows':len(changed),'removed_rows':len(stale),'total_table_rows':len(keys) if replace else len(set(old)|keys),'dry_run':not apply,'website_visible_rows':sum(visible_row(row) for row in incoming)}
         if not apply: return report
@@ -151,14 +164,14 @@ def run(filename, path, *, apply=False, replace=False, publish_rows=False, backu
             backup.write_text(core.canonical(list(old.values())),encoding='utf-8')
             report['backup_file']=str(backup)
         if changed:
-            columns=('record_key',)+FIELDS
-            update=','.join(f'{k}=excluded.{k}' for k in FIELDS)
+            columns=('record_key',)+STORAGE_FIELDS
+            update=','.join(f'{k}=excluded.{k}' for k in STORAGE_FIELDS)
             db.executemany('INSERT INTO myselfpay_main_data('+','.join(columns)+') VALUES('+','.join('?' for _ in columns)+') ON CONFLICT(record_key) DO UPDATE SET '+update,[tuple(r[k] for k in columns) for r in changed])
         for key in stale: db.execute('DELETE FROM myselfpay_main_data WHERE record_key=?',(key,))
         if publish_rows:
             previous=core.active_batch(db)
             marker=db.execute("SELECT value FROM settings WHERE key='main-data-published-hash'").fetchone()
-            if not changed and not stale and marker and previous and marker['value']==core.digest([PUBLICATION_POLICY, sorted((key,[row[k] for k in FIELDS]) for key,row in old.items())]):
+            if not changed and not stale and marker and previous and marker['value']==core.digest([PUBLICATION_POLICY, sorted((key,[row.get(k) for k in STORAGE_FIELDS]) for key,row in old.items())]):
                 batch=db.execute('SELECT source_name FROM batches WHERE id=?',(previous,)).fetchone()
                 if batch and batch['source_name']=='myselfpay_main_data':
                     report.update(batch=previous,publication_changed=False,published_centers=sum(visible_row(row) for row in old.values()))

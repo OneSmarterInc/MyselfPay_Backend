@@ -4,7 +4,7 @@ from django.core.management.base import BaseCommand, CommandError
 from main_data import run
 
 class Command(BaseCommand):
-    help = 'Validate/upsert the eight-column main CSV. Dry run unless --apply; --publish refreshes the frontend catalog.'
+    help = 'Validate/upsert the main CSV (eight columns plus optional scraper_date). Dry run unless --apply; --publish refreshes the frontend catalog.'
     def add_arguments(self,parser):
         parser.add_argument('csv_file')
         parser.add_argument('--apply',action='store_true')
