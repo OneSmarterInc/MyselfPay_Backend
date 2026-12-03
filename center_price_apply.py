@@ -71,6 +71,13 @@ def approve(path, ident, by):
         if not entry:
             raise PriceError('This listing is not in the published directory.')
         center = json.loads(entry['payload'])
+        source=db.execute("SELECT value FROM settings WHERE key='directory-source'").fetchone()
+        main_source=bool(source and source['value']=='myselfpay_main_data')
+        if main_source:
+            import main_data
+            refreshed=main_data.sync_approved_price(db,dict(sub))
+            if not refreshed:raise PriceError('The main data row for this listing is missing.')
+            center.update(refreshed)
         contrast = CONTRAST.get(sub['contrast'], 'unknown')
         other = sub['exam'] not in ('MRI','CT')
         today = date.today().isoformat()
@@ -96,12 +103,15 @@ def approve(path, ident, by):
                 replaced_prices.append(f"{p.get('mod')} ${p.get('amount')} ({p.get('contrast')})")
         batch = str(uuid.uuid4())
         signature = core.digest({'parent': active, 'center_price': ident})
-        db.execute('INSERT INTO batches VALUES(?,?,?,?,?,?)', (batch, signature, 'Center price ' + ident, time.time(), 'staged', '{}'))
+        db.execute('INSERT INTO batches VALUES(?,?,?,?,?,?)', (batch, signature, 'myselfpay_main_data' if main_source else 'Center price ' + ident, time.time(), 'staged', '{}'))
         db.execute('INSERT INTO entries(batch_id,entry_key,content_hash,payload) SELECT ?,entry_key,content_hash,payload FROM entries WHERE batch_id=?', (batch, active))
-        if other:
+        if other and not main_source:
             center['other'] = other_text(center.get('other'), sub['exam'], sub['amount_cents'] / 100, today, contrast)
             db.execute('DELETE FROM entries WHERE batch_id=? AND entry_key=?', (batch, sub['entry_key']))
             db.execute('INSERT INTO entries VALUES(?,?,?,?)', (batch, sub['entry_key'], core.digest(center), core.canonical(center)))
+        if main_source:
+            db.execute('DELETE FROM entries WHERE batch_id=? AND entry_key=?',(batch,sub['entry_key']))
+            db.execute('INSERT INTO entries VALUES(?,?,?,?)',(batch,sub['entry_key'],core.digest(center),core.canonical(center)))
         db.execute('INSERT INTO offers(batch_id,id,entry_key,amount_cents,max_cents,price_type,payload) '
                    'SELECT ?,id,entry_key,amount_cents,max_cents,price_type,payload FROM offers WHERE batch_id=? AND entry_key<>?', (batch, active, sub['entry_key']))
         for oid in keep:

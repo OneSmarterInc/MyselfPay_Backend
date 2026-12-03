@@ -246,6 +246,7 @@ def catalog(path=DB):
             offers=[]
             for r in db.execute('SELECT entry_key,payload,amount_cents,max_cents FROM offers WHERE batch_id=? AND '+predicate,(batch,*values)):
                 if r['entry_key'] not in entries: continue
+                if entries[r['entry_key']].get('main_data_values'): continue
                 o=json.loads(r['payload']);o['entry']=entries[r['entry_key']];o['version']=batch
                 o['amount']=r['amount_cents']/100 if r['amount_cents'] is not None else None
                 if r['max_cents'] is not None:o['max']=r['max_cents']/100

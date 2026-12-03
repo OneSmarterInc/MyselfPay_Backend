@@ -129,6 +129,7 @@ def bundle(path, cell):
             if item['max_cents'] is not None:
                 offer['max'] = item['max_cents'] / 100
             mapped.append(offer)
+        if source.get('main_data_values'): mapped=[]
         records.append({'id': row['id'], 'entry_key': row['entry_key'], 'h3_res7': row['h3_res7'], 'h3_res11': row['h3_res11'], 'location': location, 'entry': entry, 'offers': mapped})
     return {'center_cell': cell, 'queried_cells': cells, 'count': count, 'records': records, 'version': batch, 'truncated': count > len(records), 'offers_truncated': offers_truncated, 'limit': BUNDLE_LIMIT}
 

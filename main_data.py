@@ -215,9 +215,20 @@ def reconcile_approved_profiles(path, *, apply=False):
         if since is None:raise ValueError('No main data publication exists.')
         active=core.active_batch(db)
         current={r['entry_key']:json.loads(r['payload']) for r in db.execute('SELECT entry_key,payload FROM entries WHERE batch_id=?',(active,)).fetchall()}
+        def resolve_key(key):
+            if key in current:return key
+            history=db.execute('SELECT e.payload FROM entries e JOIN batches b ON b.id=e.batch_id WHERE e.entry_key=? ORDER BY b.created DESC LIMIT 1',(key,)).fetchone()
+            if not history:return None
+            old=json.loads(history['payload']);name=old.get('name','').strip().casefold()
+            states={v.strip() for v in old.get('states','').split(';')}
+            matches=[k for k,v in current.items() if v.get('name','').strip().casefold()==name and v.get('states') in states]
+            return matches[0] if len(matches)==1 else None
         latest={}
-        for raw in db.execute("SELECT * FROM center_profile_edits WHERE status='approved' AND decided>=? ORDER BY decided,id",(since,)).fetchall():
-            latest[(raw['entry_key'],raw['field'])]=dict(raw)
+        unresolved=0
+        for raw in db.execute("SELECT * FROM center_profile_edits WHERE status='approved' ORDER BY decided,id",()).fetchall():
+            target=resolve_key(raw['entry_key'])
+            if target:latest[(target,raw['field'])]=dict(raw)
+            else:unresolved+=1
         edits={};fields=defaultdict(list)
         mapping={'website':'center_website','address':'center_address','zip':'center_zip','state':'center_state'}
         for (key,field),request in sorted(latest.items(),key=lambda x:(x[1]['decided'],x[1]['id'])):
@@ -226,7 +237,9 @@ def reconcile_approved_profiles(path, *, apply=False):
             if not main:continue
             actual=main[mapping[field]] or ''
             if field=='state':actual=actual[-2:]
-            if actual==request['value']:continue
+            snapshot=(current[key].get('main_data_values') or {}).get(mapping[field]) or ''
+            if field=='state':snapshot=snapshot[-2:]
+            if actual==request['value'] and snapshot==request['value']:continue
             payload=edits.setdefault(key,dict(current[key]));value=center_profile.clean(field,request['value'])
             if field=='website':payload['source']=value
             elif field=='zip':center_profile.apply_zip(payload,value)
@@ -236,8 +249,63 @@ def reconcile_approved_profiles(path, *, apply=False):
                 match=re.search(r'\b([0-9]{5})(?:-[0-9]{4})?\s*$',value)
                 if match:center_profile.apply_zip(payload,match[1])
             fields[key].append(field)
-        report={'affected_centers':len(edits),'approved_fields':sum(len(v) for v in fields.values()),'dry_run':not apply}
+        price_latest={}
+        for raw in db.execute("SELECT * FROM center_price_submissions WHERE status='approved' ORDER BY decided,id").fetchall():
+            target=resolve_key(raw['entry_key'])
+            if target:price_latest[target]={**dict(raw),'source_entry_key':raw['entry_key'],'entry_key':target}
+        price_centers=0
+        for key,submission in price_latest.items():
+            # Use a savepoint so preview can run the exact synchronization without persisting it.
+            db.execute('SAVEPOINT price_repair_preview')
+            before=db.execute('SELECT center_price FROM myselfpay_main_data WHERE entry_key=?',(key,)).fetchone()
+            fresh=sync_approved_price(db,submission)
+            changed=bool(fresh and (not before or before['center_price']!=fresh['main_data_values']['center_price'] or current[key].get('main_data_values',{}).get('center_price')!=fresh['main_data_values']['center_price']))
+            if not apply:db.execute('ROLLBACK TO SAVEPOINT price_repair_preview')
+            db.execute('RELEASE SAVEPOINT price_repair_preview')
+            if changed:
+                target=edits.setdefault(key,dict(current[key]))
+                for field in ('mri','ct','other'):target[field]=fresh[field]
+                target['main_data_values']={**target.get('main_data_values',{}),'center_price':fresh['main_data_values']['center_price']}
+                price_centers+=1
+        report={'affected_centers':len(edits),'approved_fields':sum(len(v) for v in fields.values()),'approved_price_centers':price_centers,'unresolved_approved_profiles':unresolved,'dry_run':not apply}
         if apply and edits:
             batch,previous=center_contact._clone_batch(db,'reconcile-'+uuid.uuid4().hex,edits,{'main_data_reconcile':True,'approved_fields':dict(fields)})
             report.update(batch=batch,previous_batch=previous)
         return report
+
+
+def sync_approved_price(db, submission):
+    """Maintain authoritative starting summaries and protocol details in the main price column."""
+    raw=db.execute('SELECT * FROM myselfpay_main_data WHERE entry_key=?',(submission['entry_key'],)).fetchone()
+    if not raw:return None
+    row=dict(raw)
+    latest={}
+    for item in db.execute("SELECT * FROM center_price_submissions WHERE entry_key IN (?,?) AND status='approved' ORDER BY decided,id",(submission['entry_key'],submission.get('source_entry_key',submission['entry_key']))).fetchall():
+        latest[(item['exam'],item['contrast'])]=dict(item)
+    latest[(submission['exam'],submission['contrast'])]=dict(submission)
+    marker='\n\n[Approved center prices]\n'
+    base=(row['center_price'] or '').split(marker,1)[0]
+    exams={key[0] for key in latest}
+    summaries=[];details=[]
+    for line in base.splitlines():
+        match=re.match(r'^(.+) starts at \$[\d,.]+$',line.strip())
+        if match:
+            if match[1] not in exams:summaries.append(line.strip())
+        else:details.append(line)
+    order={'MRI':0,'CT':1,'X-ray':2,'Ultrasound':3,'Mammogram':4,'DEXA':5}
+    def money(cents):return ('$'+format(cents/100,',.2f')).removesuffix('.00')
+    for exam in sorted(exams,key=lambda x:(order.get(x,10),x)):
+        summaries.append(exam+' starts at '+money(min(v['amount_cents'] for k,v in latest.items() if k[0]==exam)))
+    summaries.sort(key=lambda line:(order.get(line.split(' starts at ')[0],10),line))
+    protocol={'without':'without contrast','with':'with contrast','either':'with or without contrast','both':'with and without contrast','unknown':'contrast not specified'}
+    approved=[]
+    for (exam,contrast),value in sorted(latest.items(),key=lambda x:(order.get(x[0][0],10),x[0])):
+        kind='fixed price' if value['price_type']=='fixed' else 'starting price'
+        approved.append(exam+' '+money(value['amount_cents'])+' — '+protocol.get(contrast,contrast)+'; '+kind)
+    reference='\n'.join(details).strip()
+    text='\n'.join(summaries)+(('\n\n'+reference) if reference else '')+marker+'\n'.join(approved)
+    if text!=row['center_price']:
+        db.execute('UPDATE myselfpay_main_data SET center_price=? WHERE record_key=?',(text,row['record_key']))
+        db.execute("DELETE FROM settings WHERE key='main-data-published-hash'")
+    row['center_price']=text
+    return row_entry(row)
