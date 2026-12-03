@@ -1,0 +1,243 @@
+"""Exact eight-column CSV storage and atomic publication to the existing catalog."""
+import csv
+import hashlib
+import json
+import re
+import sqlite3
+import time
+import uuid
+from collections import Counter, defaultdict
+from pathlib import Path
+import core
+
+FIELDS = ('center_name', 'center_state', 'center_zip', 'center_address', 'center_website', 'center_email', 'center_phone_no', 'center_price')
+CODES = set('AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY AS GU MP PR VI'.split())
+
+PUBLICATION_POLICY = 'email-or-price-v1'
+
+
+def has_value(value):
+    return str(value or '').strip().casefold() not in ('', 'null', 'none', 'n/a', 'not found', 'not available')
+
+
+def visible_row(row):
+    return has_value(row['center_email']) or has_value(row['center_price'])
+
+
+
+def read_csv(filename):
+    csv.field_size_limit(10000000)
+    result = []
+    occurrences = Counter()
+    with open(filename, encoding='utf-8-sig', newline='') as stream:
+        reader = csv.DictReader(stream)
+        if tuple(reader.fieldnames or ()) != FIELDS:
+            raise ValueError('CSV headers must be exactly: ' + ','.join(FIELDS))
+        for number, raw in enumerate(reader, 2):
+            if None in raw or any(v is None for v in raw.values()):
+                raise ValueError(f'Invalid CSV column count on row {number}')
+            row = {key: None if not raw[key].strip() or raw[key].strip().casefold() == 'null' else raw[key] for key in FIELDS}
+            state = row['center_state'] or ''
+            if not re.fullmatch(r'[^;]+ [A-Z]{2}', state) or state[-2:] not in CODES:
+                raise ValueError(f'Expected one state per row on CSV row {number}')
+            identity = [(row[key] or '').strip().casefold() for key in FIELDS[:3]]
+            signature = core.canonical(identity)
+            ordinal = occurrences[signature]
+            occurrences[signature] += 1
+            row['record_key'] = hashlib.sha256(core.canonical([identity, ordinal]).encode()).hexdigest()
+            result.append(row)
+    if not result:
+        raise ValueError('CSV has no records')
+    return result
+
+
+def row_entry(row):
+    from facility_locations import enrich
+    state = row['center_state'][-2:]
+    text = row['center_price'] or ''
+    grouped = defaultdict(list)
+    active = 'other'
+    for line in text.splitlines():
+        if re.match(r'^MRI\b', line, re.I): active = 'mri'
+        elif re.match(r'^CT\b', line, re.I): active = 'ct'
+        elif re.match(r'^(?:X[ -]?ray|Ultrasound|Mammogram|PET|DEXA|Other scans)\b', line, re.I): active = 'other'
+        grouped[active].append(line)
+    urls = re.findall(r'https?://[^\s;<>"|]+', row['center_website'] or '')
+    zips = re.findall(r'(?<!\d)\d{5}(?!\d)', row['center_zip'] or '')
+    entry = dict(name=row['center_name'] or 'Unnamed imaging center', states=state,
+                 area=row['center_state'], entity='Imaging center', category='Imported source listing',
+                 coverage=row['center_address'] or row['center_state'], address=row['center_address'] or '',
+                 zip=zips[0] if len(zips)==1 else '', zip_codes=row['center_zip'] or '',
+                 phone=row['center_phone_no'] or '', email=row['center_email'] or '',
+                 website=urls[0] if urls else '', source=urls[0] if urls else '',
+                 additional=' '.join(urls[1:]), checked='', notes='',
+                 mri='\n'.join(grouped['mri']).strip(), ct='\n'.join(grouped['ct']).strip(),
+                 other='\n'.join(grouped['other']).strip(),
+                 main_data_record_key=row['record_key'], price_verification='unverified', workbook_prices=True,
+                 main_data_values={key:row[key] for key in FIELDS})
+    # A state-only record must not be located at an invented city or ZIP.
+    entry['locations'] = [{'city':'', 'state':state, 'zip':z} for z in zips]
+    entry, _ = enrich(entry)
+    return entry
+
+
+def publish(db):
+    import spatial
+    rows = db.execute('SELECT * FROM myselfpay_main_data ORDER BY record_key').fetchall()
+    if not rows: raise ValueError('Cannot publish an empty main data table')
+    previous = core.active_batch(db)
+    old = {r['entry_key']:json.loads(r['payload']) for r in db.execute('SELECT entry_key,payload FROM entries WHERE batch_id=?', (previous,)).fetchall()} if previous else {}
+    matches = defaultdict(list)
+    for key, entry in old.items():
+        for state in re.split(r'[;,]', entry.get('states','')):
+            matches[(entry.get('name','').strip().casefold(), state.strip().upper())].append(key)
+    used = set()
+    mapped = []
+    for raw in rows:
+        row = dict(raw)
+        if not visible_row(row):
+            continue
+        entry = row_entry(row)
+        key = row['entry_key']
+        if not key:
+            candidates = [k for k in matches[(entry['name'].strip().casefold(),entry['states'])] if k not in used]
+            exact = [k for k in candidates if (old[k].get('zip_codes') or old[k].get('zip') or '') == entry['zip_codes']]
+            candidates = exact or candidates
+            key = candidates[0] if len(candidates)==1 else 'main-' + row['record_key']
+        if key in used: raise ValueError('Duplicate published center key')
+        used.add(key)
+        # Preserve scheduling-contact approvals only when the old listing email is unchanged.
+        prior = old.get(key, {})
+        if entry['email'] and entry['email'] == prior.get('email'):
+            for field in ('email_scope','appointment_email_approved','default_email_managed'):
+                if field in prior: entry[field]=prior[field]
+        mapped.append((key,entry,row['record_key']))
+    version = str(uuid.uuid4())
+    content_hash = core.digest([(key,entry) for key,entry,_ in mapped])
+    current_hash = db.execute('SELECT content_hash FROM batches WHERE id=?',(previous,)).fetchone() if previous else None
+    if current_hash and current_hash['content_hash']==content_hash:
+        return {'batch':previous,'published_centers':len(mapped),'publication_changed':False}
+    # Include the parent so publishing a previously-used dataset remains possible.
+    report = {'published_centers':len(mapped),'source':'myselfpay_main_data','previous_batch':previous}
+    db.execute('INSERT INTO batches VALUES(?,?,?,?,?,?)',(version,core.digest([content_hash,version]),'myselfpay_main_data',time.time(),'staged','{}'))
+    db.executemany('INSERT INTO entries VALUES(?,?,?,?)',[(version,key,core.digest(entry),core.canonical(entry)) for key,entry,_ in mapped])
+    # Mapped offers are not copied: imported source quotes must not become confirmed numeric offers.
+    db.executemany('UPDATE myselfpay_main_data SET entry_key=? WHERE record_key=?',[(key,rkey) for key,_,rkey in mapped])
+    spatial.index_batch(db, version)
+    report['spatial_rows']=db.execute('SELECT COUNT(*) AS n FROM spatial_locations WHERE batch_id=?',(version,)).fetchone()['n']
+    db.execute('UPDATE batches SET status=?,report=? WHERE id=?',('published',core.canonical(report),version))
+    db.execute("INSERT INTO settings(key,value) VALUES('active_batch',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(version,))
+    db.execute('INSERT INTO publish_events(batch_id,previous_batch,created,action) VALUES(?,?,?,?)',(version,previous,time.time(),'publish'))
+    # Separate marker supports no-op repeat publication without colliding with historical batch hashes.
+    db.execute("INSERT INTO settings(key,value) VALUES('main-data-published-hash',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(core.digest([PUBLICATION_POLICY, sorted((dict(r)['record_key'], [dict(r)[k] for k in FIELDS]) for r in rows)]),))
+    return {**report,'batch':version,'publication_changed':True}
+
+
+def run(filename, path, *, apply=False, replace=False, publish_rows=False, backup_dir='backups'):
+    incoming = read_csv(filename)
+    with core.connect(path) as db:
+        if apply:
+            if isinstance(db,sqlite3.Connection): db.execute('BEGIN IMMEDIATE')
+            else: db.execute('LOCK TABLE myselfpay_main_data IN SHARE ROW EXCLUSIVE MODE')
+        old = {r['record_key']:dict(r) for r in db.execute('SELECT * FROM myselfpay_main_data').fetchall()}
+        keys={row['record_key'] for row in incoming}
+        changed=[row for row in incoming if row['record_key'] not in old or any(old[row['record_key']][key]!=row[key] for key in FIELDS)]
+        stale=set(old)-keys if replace else set()
+        report={'csv_rows':len(incoming),'new_rows':sum(r['record_key'] not in old for r in incoming),'changed_rows':len(changed),'removed_rows':len(stale),'total_table_rows':len(keys) if replace else len(set(old)|keys),'dry_run':not apply,'website_visible_rows':sum(visible_row(row) for row in incoming)}
+        if not apply: return report
+        if (changed or stale) and old:
+            folder=Path(backup_dir);folder.mkdir(parents=True,exist_ok=True)
+            backup=folder/('myselfpay-main-data-'+time.strftime('%Y%m%d-%H%M%S')+'-'+uuid.uuid4().hex[:8]+'.json')
+            backup.write_text(core.canonical(list(old.values())),encoding='utf-8')
+            report['backup_file']=str(backup)
+        if changed:
+            columns=('record_key',)+FIELDS
+            update=','.join(f'{k}=excluded.{k}' for k in FIELDS)
+            db.executemany('INSERT INTO myselfpay_main_data('+','.join(columns)+') VALUES('+','.join('?' for _ in columns)+') ON CONFLICT(record_key) DO UPDATE SET '+update,[tuple(r[k] for k in columns) for r in changed])
+        for key in stale: db.execute('DELETE FROM myselfpay_main_data WHERE record_key=?',(key,))
+        if publish_rows:
+            previous=core.active_batch(db)
+            marker=db.execute("SELECT value FROM settings WHERE key='main-data-published-hash'").fetchone()
+            if not changed and not stale and marker and previous and marker['value']==core.digest([PUBLICATION_POLICY, sorted((key,[row[k] for k in FIELDS]) for key,row in old.items())]):
+                batch=db.execute('SELECT source_name FROM batches WHERE id=?',(previous,)).fetchone()
+                if batch and batch['source_name']=='myselfpay_main_data':
+                    report.update(batch=previous,publication_changed=False,published_centers=sum(visible_row(row) for row in old.values()))
+                    db.execute("INSERT INTO settings(key,value) VALUES('directory-source','myselfpay_main_data') ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+                    return report
+            report.update(publish(db))
+            db.execute("INSERT INTO settings(key,value) VALUES('directory-source','myselfpay_main_data') ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+        return report
+
+
+def sync_approved_edits(db, edits, report):
+    """Persist approved profile/contact edits within the caller's publication transaction."""
+    selected = report.get('center_profile') or report.get('center_contact')
+    if report.get('center_default_email'): selected = 'email'
+    columns = {'address':'center_address','website':'center_website','zip':'center_zip',
+               'state':'center_state','phone':'center_phone_no','email':'center_email'}
+    for key, payload in edits.items():
+        raw = db.execute('SELECT * FROM myselfpay_main_data WHERE entry_key=?',(key,)).fetchone()
+        if not raw:
+            if payload.get('main_data_record_key'):
+                raise ValueError('The main data row for this listing is missing.')
+            continue
+        row = dict(raw)
+        fields = report.get('approved_fields',{}).get(key, [selected] if selected else [])
+        for field in fields:
+            if field not in columns: continue
+            if field=='website': value=payload.get('source') or payload.get('website')
+            elif field=='state':
+                import geo
+                code=payload.get('states','').strip()
+                state=next((v for v in geo.lookup(code) if v['kind']=='state' and v['state']==code),None)
+                value=(state['name']+' '+code) if state else code
+            else:value=payload.get(field)
+            row[columns[field]]=value or None
+            # Address approval may explicitly resolve a previously missing ZIP.
+            if field=='address' and payload.get('zip'):row['center_zip']=payload['zip']
+        db.execute('UPDATE myselfpay_main_data SET '+','.join(k+'=?' for k in FIELDS)+' WHERE record_key=?',
+                   tuple(row[k] for k in FIELDS)+(row['record_key'],))
+        payload.update(row_entry(row))
+    db.execute("DELETE FROM settings WHERE key='main-data-published-hash'")
+
+
+def reconcile_approved_profiles(path, *, apply=False):
+    """Repair profile approvals made after main-table publication began; never apply pending requests."""
+    import center_contact, center_profile
+    with core.connect(path) as db:
+        source=db.execute("SELECT value FROM settings WHERE key='directory-source'").fetchone()
+        if not source or source['value']!='myselfpay_main_data':
+            raise ValueError('The main data source must be enabled first.')
+        if apply:
+            if isinstance(db,sqlite3.Connection): db.execute('BEGIN IMMEDIATE')
+            else: db.execute("SELECT value FROM settings WHERE key='directory-source' FOR UPDATE")
+        since=db.execute("SELECT MIN(created) AS first FROM batches WHERE source_name='myselfpay_main_data' AND status='published'").fetchone()['first']
+        if since is None:raise ValueError('No main data publication exists.')
+        active=core.active_batch(db)
+        current={r['entry_key']:json.loads(r['payload']) for r in db.execute('SELECT entry_key,payload FROM entries WHERE batch_id=?',(active,)).fetchall()}
+        latest={}
+        for raw in db.execute("SELECT * FROM center_profile_edits WHERE status='approved' AND decided>=? ORDER BY decided,id",(since,)).fetchall():
+            latest[(raw['entry_key'],raw['field'])]=dict(raw)
+        edits={};fields=defaultdict(list)
+        mapping={'website':'center_website','address':'center_address','zip':'center_zip','state':'center_state'}
+        for (key,field),request in sorted(latest.items(),key=lambda x:(x[1]['decided'],x[1]['id'])):
+            if field not in mapping or key not in current:continue
+            main=db.execute('SELECT * FROM myselfpay_main_data WHERE entry_key=?',(key,)).fetchone()
+            if not main:continue
+            actual=main[mapping[field]] or ''
+            if field=='state':actual=actual[-2:]
+            if actual==request['value']:continue
+            payload=edits.setdefault(key,dict(current[key]));value=center_profile.clean(field,request['value'])
+            if field=='website':payload['source']=value
+            elif field=='zip':center_profile.apply_zip(payload,value)
+            elif field=='state':center_profile.apply_state(payload,value)
+            else:
+                payload['address']=value
+                match=re.search(r'\b([0-9]{5})(?:-[0-9]{4})?\s*$',value)
+                if match:center_profile.apply_zip(payload,match[1])
+            fields[key].append(field)
+        report={'affected_centers':len(edits),'approved_fields':sum(len(v) for v in fields.values()),'dry_run':not apply}
+        if apply and edits:
+            batch,previous=center_contact._clone_batch(db,'reconcile-'+uuid.uuid4().hex,edits,{'main_data_reconcile':True,'approved_fields':dict(fields)})
+            report.update(batch=batch,previous_batch=previous)
+        return report

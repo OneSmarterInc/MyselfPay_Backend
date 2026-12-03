@@ -80,6 +80,10 @@ def initialize(path=DB):
     except OSError: pass
 
 def active_batch(db):
+    source=db.execute("SELECT value FROM settings WHERE key='directory-source'").fetchone()
+    if source and source['value']=='myselfpay_main_data':
+        row=db.execute("SELECT id FROM batches WHERE source_name='myselfpay_main_data' AND status='published' ORDER BY created DESC,id DESC LIMIT 1").fetchone()
+        return row['id'] if row else None
     row=db.execute("SELECT value FROM settings WHERE key='active_batch'").fetchone()
     return row['value'] if row else None
 

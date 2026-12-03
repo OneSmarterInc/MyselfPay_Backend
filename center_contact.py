@@ -70,10 +70,17 @@ def start(path, token, csrf, field, value, entry_key=None):
 
 def _clone_batch(db, ident, edits, report):
     """Publish a new directory batch where edited entries replace the active ones."""
+    source=db.execute("SELECT value FROM settings WHERE key='directory-source'").fetchone()
+    main_source=bool(source and source['value']=='myselfpay_main_data')
+    if main_source and not isinstance(db,__import__('sqlite3').Connection):
+        db.execute("SELECT value FROM settings WHERE key='directory-source' FOR UPDATE")
     active = core.active_batch(db)
+    if main_source:
+        import main_data
+        main_data.sync_approved_edits(db,edits,report)
     batch = str(uuid.uuid4())
     db.execute('INSERT INTO batches VALUES(?,?,?,?,?,?)',
-               (batch, core.digest({'parent': active, 'center_contact': ident}), 'Center contact ' + ident, time.time(), 'staged', '{}'))
+               (batch, core.digest({'parent': active, 'center_contact': ident}), 'myselfpay_main_data' if main_source else 'Center contact ' + ident, time.time(), 'staged', '{}'))
     marks = ','.join('?' * len(edits))
     db.execute('INSERT INTO entries(batch_id,entry_key,content_hash,payload) SELECT ?,entry_key,content_hash,payload FROM entries '
                'WHERE batch_id=? AND entry_key NOT IN (' + marks + ')', (batch, active, *edits))
