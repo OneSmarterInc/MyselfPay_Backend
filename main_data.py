@@ -147,7 +147,7 @@ def publish(db):
     return {**report,'batch':version,'publication_changed':True}
 
 
-def run(filename, path, *, apply=False, replace=False, publish_rows=False, backup_dir='backups'):
+def run(filename, path, *, apply=False, replace=False, publish_rows=False, backup_dir='backups', preserve_missing=False):
     incoming = read_csv(filename)
     with core.connect(path) as db:
         if apply:
@@ -155,7 +155,12 @@ def run(filename, path, *, apply=False, replace=False, publish_rows=False, backu
             else: db.execute('LOCK TABLE myselfpay_main_data IN SHARE ROW EXCLUSIVE MODE')
         old = {r['record_key']:dict(r) for r in db.execute('SELECT * FROM myselfpay_main_data').fetchall()}
         for row in incoming:
-            row.setdefault('scraper_date', old.get(row['record_key'], {}).get('scraper_date'))
+            existing = old.get(row['record_key'], {})
+            row.setdefault('scraper_date', existing.get('scraper_date'))
+            if preserve_missing:
+                for field in FIELDS:
+                    if not has_value(row[field]) and has_value(existing.get(field)):
+                        row[field] = existing[field]
         keys={row['record_key'] for row in incoming}
         changed=[row for row in incoming if row['record_key'] not in old or any(old[row['record_key']].get(key)!=row[key] for key in STORAGE_FIELDS)]
         stale=set(old)-keys if replace else set()

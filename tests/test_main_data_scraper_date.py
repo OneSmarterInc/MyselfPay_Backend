@@ -62,3 +62,18 @@ class ScraperDateTests(unittest.TestCase):
             result=main_data.publish(db)
         self.assertEqual(result['published_centers'],1)
         with core.connect(self.path) as db:self.assertEqual(db.execute('SELECT entry_key FROM myselfpay_main_data WHERE record_key=?',('new-hidden-owner',)).fetchone()['entry_key'],'main-new-hidden-owner')
+
+    def test_preserve_missing_keeps_email_and_updates_new_prices(self):
+        path=self.write('12/01/2026')
+        main_data.run(path,self.path,apply=True,publish_rows=True)
+        with path.open(encoding='utf-8',newline='') as f:rows=list(csv.reader(f))
+        rows[1][5]='null';rows[1][7]='MRI starts at $450'
+        with path.open('w',encoding='utf-8',newline='') as f:csv.writer(f).writerows(rows)
+        main_data.run(path,self.path,apply=True,publish_rows=True,preserve_missing=True,backup_dir=Path(self.temp.name)/'backups')
+        with core.connect(self.path) as db:
+            row=dict(db.execute('SELECT * FROM myselfpay_main_data').fetchone())
+            self.assertEqual(row['center_email'],'owner@example.test')
+            self.assertEqual(row['center_price'],'MRI starts at $450')
+        # Default replacement mode still permits an explicit field removal.
+        main_data.run(path,self.path,apply=True,backup_dir=Path(self.temp.name)/'backups')
+        with core.connect(self.path) as db:self.assertIsNone(db.execute('SELECT center_email FROM myselfpay_main_data').fetchone()['center_email'])
