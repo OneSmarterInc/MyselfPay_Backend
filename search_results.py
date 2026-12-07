@@ -1,5 +1,6 @@
 """Apply optional filters independently, without relaxing the user's choices."""
 import re
+import math
 import core
 from proximity import annotate, covers, nearest, offer_locations
 
@@ -16,9 +17,44 @@ def has_words(text, phrase):
     return bool(re.search(r'(?<!\w)' + re.escape(phrase.strip()) + r'(?!\w)', text, re.I))
 
 
+def directory_card_price(entry, service=''):
+    """Highest starting-summary amount actually displayed on an imported card.
+
+    Detailed exam prices and supplements are intentionally not card prices.
+    A selected service limits the card to that service, just as directoryOffer does.
+    """
+    values = entry.get('main_data_values')
+    text = str(values.get('center_price') or '') if isinstance(values, dict) else '\n'.join(
+        str(entry.get(key) or '') for key in ((service.lower(),) if service else ('mri', 'ct', 'other')))
+    amounts = []
+    for line in text.splitlines():
+        line = line.strip()
+        match = re.fullmatch(r'.+ starts at \$(\d[\d,]*(?:\.\d+)?)', line)
+        if not match or (service and not re.match(re.escape(service) + r'\b', line, re.I)):
+            continue
+        amount = float(match[1].replace(',', ''))
+        if math.isfinite(amount) and amount > 0:
+            amounts.append(amount)
+    return max(amounts) if amounts else None
+
+
+def offer_card_price(offer):
+    if offer['type'] in ('conflict', 'quote'):
+        return None
+    amounts = [offer.get('amount')]
+    if offer['type'] == 'range':
+        amounts.append(offer.get('max'))
+    amounts = [float(amount) for amount in amounts if isinstance(amount, (float, int)) and math.isfinite(amount) and amount > 0]
+    return max(amounts) if amounts else None
+
+
 def directory_matches(entry, search):
-    if search['type'] not in ('all', 'quote') or search['budget'] or not supports(entry, search['mod']):
+    if search['type'] not in ('all', 'quote') or not supports(entry, search['mod']):
         return False
+    if search['budget']:
+        price = directory_card_price(entry, search['mod'])
+        if price is None or price > search['budget']:
+            return False
     text = ' '.join(str(entry.get(key, '')) for key in (
         (search['mod'].lower(), 'notes') if search['mod'] else ('mri', 'ct', 'other', 'notes')))
     if search['body'].strip() and not has_words(text, search['body']):
@@ -91,8 +127,8 @@ def apply_filters(result, path, requested_sort=None, requested_scope=None, *, in
             continue
         if search['type'] != 'all' and original['type'] != search['type']:
             continue
-        amount = original.get('amount')
-        if search['budget'] and (amount is None or original['type'] in ('conflict', 'quote') or amount > search['budget']):
+        amount = offer_card_price(original)
+        if search['budget'] and (amount is None or amount > search['budget']):
             continue
         locations = offer_locations(original)
         if not national and not spatial and original['entry'].get('location_type') != 'program' and locations and not any(loc.get('state') == state for loc in locations):
@@ -127,7 +163,7 @@ def apply_filters(result, path, requested_sort=None, requested_scope=None, *, in
         'Distances are approximate straight-line miles from the searched location, not driving distances.' if spatial else
         'Showing indexed imaging centers across the selected state. Optional filters apply.')
     if search['budget']:
-        notice += ' Listings without a published numeric price are excluded by your budget. Starting prices, ranges and averages still require confirmation.'
+        notice += ' Budget compares the highest price displayed on each center card. Centers without a displayed numeric price are excluded. Confirm the exact exam and final price with the center.'
     if search['body'].strip() or search['contrast'] != 'unknown':
         notice += ' Directory-only centers need matching exam or contrast information to appear; unverified matches are excluded.'
     result.update(offers=offers, count=len(offers), programs=programs, nearby_unpriced=facilities,
