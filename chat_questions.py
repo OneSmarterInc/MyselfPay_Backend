@@ -34,7 +34,11 @@ def answer(result, label):
         description += f" with published prices up to ${search['budget']:g}"
     reply = (f"I found {total} matching listing{'s' if total != 1 else ''} for {description}. Review the centers below and confirm your exact exam, eligibility and total with the facility." if total else
         f"No matching listings are currently indexed for {description}. Try another predefined question or use Search & filters to adjust your search.")
+    if total and result.get('unconfirmed_directory_options'):
+        reply = f"I found {total} center{'s' if total != 1 else ''} listing {search['mod']} for your request: {description}. Confirm your exact exam and final price with the center."
+    if result.get('unconfirmed_directory_options'):
+        reply += ' Results include centers listing the imaging service across the selected state. The exact body part and contrast may be unconfirmed; contact the center before booking.'
     if search['budget']:
-        reply += ' Centers without a published numeric price are excluded; a published reference is not a current quote.'
+        reply += ' Budget compares the highest price displayed on the center card. Centers without a published numeric price are excluded; a published reference is not a current quote.'
     result.update(reply=reply, predefined_question=label, agent_mode='predefined-questions')
     return result

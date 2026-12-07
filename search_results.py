@@ -48,7 +48,7 @@ def offer_card_price(offer):
     return max(amounts) if amounts else None
 
 
-def directory_matches(entry, search):
+def directory_matches(entry, search, *, allow_unconfirmed=False):
     if search['type'] not in ('all', 'quote') or not supports(entry, search['mod']):
         return False
     if search['budget']:
@@ -57,9 +57,21 @@ def directory_matches(entry, search):
             return False
     text = ' '.join(str(entry.get(key, '')) for key in (
         (search['mod'].lower(), 'notes') if search['mod'] else ('mri', 'ct', 'other', 'notes')))
-    if search['body'].strip() and not has_words(text, search['body']):
+    imported_option = allow_unconfirmed and isinstance(entry.get('main_data_values'), dict)
+    if search['body'].strip() and not has_words(text, search['body']) and not imported_option:
         return False
     contrast = search['contrast']
+    if contrast != 'unknown' and imported_option:
+        # Unknown protocol is an explicitly unconfirmed option, never an exact match.
+        # Exclude known opposing protocols instead of silently relaxing the request.
+        both_pattern = r'\b(?:without\s+(?:and\s+)?with|with\s*(?:and|/)\s*without)\s+contrast\b'
+        modes = {'both'} if re.search(both_pattern, text, re.I) else set()
+        remaining = re.sub(both_pattern, '', text, flags=re.I)
+        if re.search(r'\b(?:without\s+contrast|non[- ]?contrast)\b', remaining, re.I):
+            modes.add('without')
+        if re.search(r'\bwith\s+contrast\b', remaining, re.I):
+            modes.add('with')
+        return not modes or contrast in modes
     if contrast != 'unknown':
         both = bool(re.search(r'\b(?:without and with|with and without)\s+contrast\b', text, re.I))
         if contrast == 'both':
@@ -70,7 +82,7 @@ def directory_matches(entry, search):
     return True
 
 
-def apply_filters(result, path, requested_sort=None, requested_scope=None, *, informational_body=False, statewide=False, catalog_data=None):
+def apply_filters(result, path, requested_sort=None, requested_scope=None, *, informational_body=False, statewide=False, catalog_data=None, allow_unconfirmed_directory=False):
     search = result['search']
     if requested_sort is not None:
         search['sort'] = requested_sort
@@ -146,7 +158,7 @@ def apply_filters(result, path, requested_sort=None, requested_scope=None, *, in
         (programs if original['entry'].get('location_type') == 'program' else offers).append(offer)
     represented = {offer['entry'].get('booking_id', offer['entry']['name']) for offer in offers + programs}
     for original in data['entries']:
-        if original.get('booking_id', original['name']) in represented or not directory_matches(original, search):
+        if original.get('booking_id', original['name']) in represented or not directory_matches(original, search, allow_unconfirmed=allow_unconfirmed_directory):
             continue
         entry = located(original, original.get('locations', []))
         if entry is not None:
@@ -164,10 +176,13 @@ def apply_filters(result, path, requested_sort=None, requested_scope=None, *, in
         'Showing indexed imaging centers across the selected state. Optional filters apply.')
     if search['budget']:
         notice += ' Budget compares the highest price displayed on each center card. Centers without a displayed numeric price are excluded. Confirm the exact exam and final price with the center.'
-    if search['body'].strip() or search['contrast'] != 'unknown':
+    if allow_unconfirmed_directory:
+        notice += ' Imported centers may list the service without confirming the exact body part or contrast. Confirm your ordered exam with the center.'
+    elif search['body'].strip() or search['contrast'] != 'unknown':
         notice += ' Directory-only centers need matching exam or contrast information to appear; unverified matches are excluded.'
     result.update(offers=offers, count=len(offers), programs=programs, nearby_unpriced=facilities,
         program_entries=program_entries, fallback=False, no_exam_price=False,
+        unconfirmed_directory_options=allow_unconfirmed_directory and bool(facilities or program_entries),
         unlocated_offer_count=missing_coordinates, location_notice=notice,
         results_heading='Imaging centers across all states' if national else '',
         program_heading='National and regional programs' if national else 'Programs available in ' + state)

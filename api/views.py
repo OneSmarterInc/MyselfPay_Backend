@@ -378,7 +378,7 @@ class AgentView(ResourceView):
                             search, data.get('conversation_id'), (3, 5, 500, 30, 2000), database())
         else:
             result = core.agent(query, search, database())
-        return Response(chat_questions.answer(apply_filters(result, database(), search['sort']), question))
+        return Response(chat_questions.answer(apply_filters(result, database(), search['sort'], search['scope'], statewide=True, allow_unconfirmed_directory=True), question))
 
 
 class ConversationsView(ResourceView):
