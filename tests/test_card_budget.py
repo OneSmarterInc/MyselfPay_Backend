@@ -23,7 +23,7 @@ class CardBudgetTests(unittest.TestCase):
         result=self.search(entries,body='yelbow')
         self.assertEqual({e['name'] for e in result['nearby_unpriced']},{'under','equal'})
         self.assertEqual(result['search']['body'],'yelbow')
-        self.assertIn('highest price displayed',result['location_notice'])
+        self.assertNotIn('Budget compares',result['location_notice'])
 
     def test_selected_service_uses_only_the_prices_displayed_for_that_service(self):
         listing=entry('service','MRI starts at $900\nCT starts at $300')

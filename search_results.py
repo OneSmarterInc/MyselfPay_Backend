@@ -174,8 +174,6 @@ def apply_filters(result, path, requested_sort=None, requested_scope=None, *, in
     notice = ('Showing indexed imaging centers across all states. Exam and price filters still apply; confirm availability and prices directly.' if national else
         'Distances are approximate straight-line miles from the searched location, not driving distances.' if spatial else
         'Showing indexed imaging centers across the selected state. Optional filters apply.')
-    if search['budget']:
-        notice += ' Budget compares the highest price displayed on each center card. Centers without a displayed numeric price are excluded. Confirm the exact exam and final price with the center.'
     if allow_unconfirmed_directory:
         notice += ' Imported centers may list the service without confirming the exact body part or contrast. Confirm your ordered exam with the center.'
     elif search['body'].strip() or search['contrast'] != 'unknown':
