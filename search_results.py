@@ -2,6 +2,7 @@
 import re
 import math
 import core
+from zip_neighbors import search_zip, order_zip_matches
 from proximity import annotate, covers, nearest, offer_locations
 
 
@@ -90,6 +91,13 @@ def apply_filters(result, path, requested_sort=None, requested_scope=None, *, in
         search = {**search, 'body': ''}
     national = search['location'].strip().casefold() == 'national'
     origin = result.get('resolved_location')
+    requested_zip = search_zip(search['location'])
+    zip_fallback = bool(requested_zip and not origin and not result.get('location_suggestions'))
+    if zip_fallback:
+        # A missing Census reference must not prevent matching directory ZIPs.
+        # This is a numeric ZIP search, not an invented geographic origin.
+        origin = {'kind':'zip-neighbor','zip':requested_zip,'label':requested_zip,'state':None}
+        result.update(resolved_location=origin,location_suggestions=[])
     city_only = bool(requested_scope == 'city' and origin and origin['kind'] == 'place')
     if requested_scope == 'city':
         search['scope'] = 'city' if city_only else 'state'
@@ -105,7 +113,7 @@ def apply_filters(result, path, requested_sort=None, requested_scope=None, *, in
     def located(entry, locations):
         nonlocal missing_coordinates
         is_program = entry.get('location_type') == 'program'
-        if national:
+        if national or zip_fallback:
             return dict(entry)
         if city_only:
             city = origin.get('name', search['location'].split(',')[0])
@@ -143,7 +151,7 @@ def apply_filters(result, path, requested_sort=None, requested_scope=None, *, in
         if search['budget'] and (amount is None or amount > search['budget']):
             continue
         locations = offer_locations(original)
-        if not national and not spatial and original['entry'].get('location_type') != 'program' and locations and not any(loc.get('state') == state for loc in locations):
+        if not national and not zip_fallback and not spatial and original['entry'].get('location_type') != 'program' and locations and not any(loc.get('state') == state for loc in locations):
             continue
         entry = located(original['entry'], locations)
         if entry is None:
@@ -171,9 +179,16 @@ def apply_filters(result, path, requested_sort=None, requested_scope=None, *, in
         programs.sort(key=lambda offer: offer.get('_distance', float('inf')))
     facilities.sort(key=lambda entry: (entry.get('_distance', float('inf')), str(entry.get('states', '')), entry['name']))
     program_entries.sort(key=lambda entry: entry['name'])
+    if requested_zip:
+        offers=order_zip_matches(offers,requested_zip)
+        programs=order_zip_matches(programs,requested_zip)
+        facilities=order_zip_matches(facilities,requested_zip)
+        program_entries=order_zip_matches(program_entries,requested_zip)
     notice = ('Showing indexed imaging centers across all states. Exam and price filters still apply; confirm availability and prices directly.' if national else
         'Distances are approximate straight-line miles from the searched location, not driving distances.' if spatial else
         'Showing indexed imaging centers across the selected state. Optional filters apply.')
+    if requested_zip:
+        notice = ''
     if allow_unconfirmed_directory:
         notice += ' Imported centers may list the service without confirming the exact body part or contrast. Confirm your ordered exam with the center.'
     elif search['body'].strip() or search['contrast'] != 'unknown':
@@ -183,5 +198,5 @@ def apply_filters(result, path, requested_sort=None, requested_scope=None, *, in
         unconfirmed_directory_options=allow_unconfirmed_directory and bool(facilities or program_entries),
         unlocated_offer_count=missing_coordinates, location_notice=notice,
         results_heading='Imaging centers across all states' if national else '',
-        program_heading='National and regional programs' if national else 'Programs available in ' + state)
+        program_heading='National and regional programs' if national else 'Programs in surrounding ZIP codes' if zip_fallback else 'Programs available in ' + state)
     return result
