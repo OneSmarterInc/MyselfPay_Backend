@@ -6,6 +6,7 @@ import sqlite3
 import time
 import booking
 import booking_sms
+import review_access
 
 
 def phone_number(value):
@@ -19,8 +20,13 @@ def phone_number(value):
 
 def request_code(path, owner, phone):
     phone = phone_number(phone)
+    review = review_access.configuration(phone, owner)
+    if review:
+        import accounts
+        accounts.throttle(path, 'app-review', 'dedicated-test-account', phone)
     try:
-        booking_sms.configuration()
+        if not review:
+            booking_sms.configuration()
     except booking_sms.SMSUnavailable as exc:
         raise booking.BookingError(str(exc), 503) from None
     owner_hash, phone_hash = booking.digest(owner), booking.digest(phone)
@@ -40,7 +46,7 @@ def request_code(path, owner, phone):
             state='sending',attempts=excluded.attempts,created=excluded.created,last_sent=excluded.last_sent,expires=excluded.expires""",
             (ident,owner_hash,phone_hash,encrypted,attempts,created,now,now+600))
     try:
-        sid=booking_sms.send_code(phone)
+        sid=review_access.PREFIX + review if review else booking_sms.send_code(phone)
     except booking_sms.SMSUnavailable as exc:
         with booking.connection(path,write=True) as db:
             db.execute("UPDATE booking_phone_checks SET state='failed' WHERE id=?",(ident,))
@@ -63,7 +69,11 @@ def verify_code(path, owner, ident, code):
         db.execute("UPDATE booking_phone_checks SET state='checking',attempts=attempts+1 WHERE id=?",(ident,))
         sid=row['provider_sid']
     try:
-        approved=booking_sms.check_code(sid,code)
+        if sid and sid.startswith(review_access.PREFIX):
+            phone=booking.cipher().decrypt(row['phone_encrypted'].encode()).decode()
+            approved=row['attempts'] < 5 and review_access.approve(phone,owner,sid,code)
+        else:
+            approved=booking_sms.check_code(sid,code)
     except booking_sms.SMSUnavailable as exc:
         with booking.connection(path,write=True) as db:
             db.execute("UPDATE booking_phone_checks SET state='sent' WHERE id=? AND state='checking'",(ident,))
