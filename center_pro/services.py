@@ -25,6 +25,8 @@ def confirm_booking(*, user, center_id, booking_id, slot_id, alternative_reason=
         if booking.slot_id == slot.id:
             return booking  # Safe retry after a lost response: no duplicate audit event.
         raise Conflict('This appointment is already confirmed. Rescheduling is not implemented yet.')
+    if slot.resource.startswith('Patient preferred window: '):
+        raise Conflict('Select the patient preference directly; this is not an exact resource slot.')
     if booking.status == 'closed':
         raise Conflict('This request is closed. Refresh the queue.')
     from django.utils.dateparse import parse_datetime
@@ -86,3 +88,30 @@ def confirm_alternative(*,user,center_id,booking_id,starts_at,ends_at,resource,r
     if slot.ends_at!=ends_at:
         raise Conflict('An existing slot has a different duration. Choose another time.')
     return confirm_booking(user=user,center_id=center_id,booking_id=booking_id,slot_id=slot.pk,alternative_reason=reason.strip())
+
+
+@transaction.atomic
+def confirm_preference(*,user,center_id,booking_id,preferred_index):
+    """Accept a submitted morning/afternoon window, without an alternative time."""
+    center=Center.objects.select_for_update().get(pk=center_id)
+    if not Membership.objects.filter(center=center,user=user,role__in=['owner','staff']).exists():
+        raise PermissionDenied('Assigned owner or staff access is required.')
+    item=BookingRequest.objects.select_for_update().get(pk=booking_id,center=center)
+    if type(preferred_index) is not int or not 0<=preferred_index<min(3,len(item.preferred_windows)):
+        raise Conflict('Choose one of the patient-submitted preferences.')
+    preference=item.preferred_windows[preferred_index]
+    from .preferences import direct_preference_bounds
+    from .integration import confirm_existing_preference
+    if item.status=='confirmed':
+        prior=AuditEvent.objects.filter(center=center,reference=item.reference,action='appointment.preference_confirmed').order_by('-id').first()
+        if prior and prior.details.get('preferred_index')==preferred_index:return item
+        raise Conflict('This appointment is already confirmed. Refresh the request.')
+    if item.status!='pending':raise Conflict('This request is closed. Refresh the request.')
+    begin,end=direct_preference_bounds(center,preference)
+    confirm_existing_preference(item,preferred_index,preference)
+    # This row records a window, never an actual scanner/resource booking.
+    slot,_=Slot.objects.get_or_create(center=center,resource='Patient preferred window: '+item.reference,starts_at=begin,defaults={'ends_at':end})
+    item.slot=slot;item.status='confirmed';item.confirmed_by=user;item.confirmed_at=timezone.now()
+    item.save(update_fields=['slot','status','confirmed_by','confirmed_at'])
+    AuditEvent.objects.create(center=center,actor=user,action='appointment.preference_confirmed',reference=item.reference,details={'preferred_index':preferred_index,'date':preference['date'],'period':preference['period']})
+    return item

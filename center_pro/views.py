@@ -114,7 +114,9 @@ class RequestView(CenterView):
         item=get_object_or_404(BookingRequest.objects.select_related('slot','center','confirmed_by'),pk=booking_id,center_id=center_id)
         data=dict(BookingSerializer(item).data)
         data.update(patient_phone='',contact_hidden=item.status=='closed',confirmed_appointment=None,confirmed_by=item.confirmed_by.get_full_name() or item.confirmed_by.email if item.confirmed_by_id else '')
-        if item.status=='confirmed' and item.slot_id and not item.slot.resource.startswith('Imported appointment '):
+        if item.status=='confirmed' and item.slot_id and item.slot.resource.startswith('Patient preferred window: '):
+            data['confirmed_appointment']={'starts_at':item.slot.starts_at,'ends_at':item.slot.ends_at,'timezone':item.center.timezone,'resource':'','kind':'window'}
+        elif item.status=='confirmed' and item.slot_id and not item.slot.resource.startswith('Imported appointment '):
             data['confirmed_appointment']={'starts_at':item.slot.starts_at,'ends_at':item.slot.ends_at,'timezone':item.center.timezone,'resource':item.slot.resource,'kind':'exact'}
         data.update(closed_status='closed' if item.status=='closed' else '',closed_reason='',closed_at=None)
         if item.legacy_id and item.center.directory_key:
@@ -162,7 +164,12 @@ class SlotsView(CenterView):
                 from .preferences import preference_bounds
                 groups=[]
                 for index,preference in enumerate(booking.preferred_windows[:3]):
-                    group={'id':f'preference-{index}',**preference,'slots':[],'detail':''}
+                    group={'id':f'preference-{index}',**preference,'slots':[],'detail':'','direct_selectable':False,'preferred_index':index}
+                    try:
+                        from .preferences import direct_preference_bounds
+                        direct_begin,direct_end=direct_preference_bounds(booking.center,preference)
+                        group.update(direct_selectable=True,window_starts_at=direct_begin,window_ends_at=direct_end)
+                    except (ValidationError,ValueError):pass
                     try:
                         begin,end=preference_bounds(booking.center,preference)
                     except ValidationError as error:
@@ -173,7 +180,7 @@ class SlotsView(CenterView):
                     page_value=request.query_params.get(f'preference_page_{index}','1')
                     if not page_value.isascii() or not page_value.isdecimal() or len(page_value)>8 or int(page_value)<1:
                         raise ValidationError('Provide a valid preference page.')
-                    slots=Slot.objects.filter(center_id=center_id,starts_at__gte=begin,ends_at__lte=end,starts_at__gt=timezone.now()).order_by('starts_at','resource','id')
+                    slots=Slot.objects.exclude(resource__startswith='Patient preferred window: ').filter(center_id=center_id,starts_at__gte=begin,ends_at__lte=end,starts_at__gt=timezone.now()).order_by('starts_at','resource','id')
                     count=slots.count();page=min(int(page_value),max(1,(count+19)//20))
                     group.update({'count':count,'page':page,'page_size':20})
                     slots=slots[(page-1)*20:page*20]
@@ -194,7 +201,7 @@ class SlotsView(CenterView):
                     try: at=parse_datetime(value)
                     except (ValueError, TypeError): continue
                     if not at or timezone.is_naive(at): continue
-                    candidates=list(Slot.objects.filter(center_id=center_id,starts_at=at).order_by('blocked','id'))
+                    candidates=list(Slot.objects.exclude(resource__startswith='Patient preferred window: ').filter(center_id=center_id,starts_at=at).order_by('blocked','id'))
                     slot=next((candidate for candidate in candidates if not candidate.blocked and not BookingRequest.objects.filter(center_id=center_id,status='confirmed',slot__resource__iexact=candidate.resource,slot__starts_at__lt=candidate.ends_at,slot__ends_at__gt=candidate.starts_at).exclude(pk=booking.pk).exists()), candidates[0] if candidates else None)
                     if slot:
                         choice_ids.append(slot.id)
@@ -215,7 +222,7 @@ class SlotsView(CenterView):
                 choices.sort(key=lambda item: next((index for value,index in order.items() if parse_datetime(value)==(parse_datetime(item['starts_at']) if isinstance(item['starts_at'],str) else item['starts_at'])),99))
             return Response(choices)
         overlaps = BookingRequest.objects.filter(center_id=center_id, status='confirmed', slot__resource__iexact=OuterRef('resource'), slot__starts_at__lt=OuterRef('ends_at'), slot__ends_at__gt=OuterRef('starts_at'))
-        slots = Slot.objects.filter(center_id=center_id, blocked=False, starts_at__gt=timezone.now()).annotate(occupied=Exists(overlaps)).filter(occupied=False).order_by('starts_at')[:60]
+        slots = Slot.objects.exclude(resource__startswith='Patient preferred window: ').filter(center_id=center_id, blocked=False, starts_at__gt=timezone.now()).annotate(occupied=Exists(overlaps)).filter(occupied=False).order_by('starts_at')[:60]
         return Response(SlotSerializer(slots, many=True).data)
 
 class ConfirmView(CenterView):
@@ -224,7 +231,11 @@ class ConfirmView(CenterView):
         self.membership(request, center_id)
         serializer = ConfirmationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        booking = confirm_booking(user=request.user, center_id=center_id, booking_id=booking_id, slot_id=serializer.validated_data['slot_id'])
+        if 'preferred_index' in serializer.validated_data:
+            from .services import confirm_preference
+            booking=confirm_preference(user=request.user,center_id=center_id,booking_id=booking_id,preferred_index=serializer.validated_data['preferred_index'])
+        else:
+            booking = confirm_booking(user=request.user, center_id=center_id, booking_id=booking_id, slot_id=serializer.validated_data['slot_id'])
         return Response(BookingSerializer(booking).data)
 
 class OverviewView(CenterView):

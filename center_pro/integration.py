@@ -114,3 +114,15 @@ def queue_price_review(offer,user,reason):
     db.execute("UPDATE center_price_submissions SET status='replaced',decided=? WHERE entry_key=? AND exam=? AND contrast=? AND status='pending'",(time.time(),offer.center.directory_key,exam,contrast))
     db.execute('INSERT INTO center_price_submissions(id,entry_key,email_hash,exam,amount_cents,price_type,contrast,interpretation_included,note,submitted) VALUES(?,?,?,?,?,?,?,?,?,?)',
       (secrets.token_urlsafe(12),offer.center.directory_key,booking.digest(user.email.lower()),exam,int(offer.price*100),'fixed',contrast,p.get('interpretation_included','unknown'),reason[:500],time.time()))
+
+
+def confirm_existing_preference(item,index,preference):
+    if not item.legacy_id:return
+    import booking,appointment_slots,booking_chat
+    from .services import Conflict
+    db=DomainConnection();row=booking.get_row(db,item.legacy_id,lock=True);payload=booking.unpack(row)
+    if payload.get('clinic_id')!=item.center.directory_key or index>=len(payload.get('slots',[])) or payload['slots'][index]!=preference:
+        raise Conflict('The patient preferences changed. Refresh the request.')
+    if row['status'] in booking.TERMINAL:raise Conflict('This request has already closed. Refresh the queue.')
+    row=appointment_slots.update(db,row,'scheduled',{'preferred_index':index})
+    booking_chat.enqueue(db,row)
