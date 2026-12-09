@@ -8,6 +8,20 @@ from .models import Center,Membership,CenterEmail,CenterEmailCheck,CenterLoginOT
 from .email_views import digest
 
 class CenterEmailTests(TestCase):
+ def test_domain_bulk_writes_share_the_email_activation_transaction(self):
+  from django.db import transaction
+  from .integration import DomainConnection
+  from .models import AuditEvent
+  db=DomainConnection()
+  sql='INSERT INTO '+AuditEvent._meta.db_table+' (center_id,actor_id,action,reference,details,created_at) VALUES(?,?,?,?,?,?)'
+  rows=[(self.center.pk,self.owner.pk,'test.email.bulk',ref,'{}',timezone.now()) for ref in ('first','second')]
+  with self.assertRaises(RuntimeError):
+   with transaction.atomic():
+    db.executemany(sql,rows)
+    self.assertEqual(AuditEvent.objects.filter(action='test.email.bulk').count(),2)
+    raise RuntimeError('Roll back publication')
+  self.assertFalse(AuditEvent.objects.filter(action='test.email.bulk').exists())
+
  def setUp(self):
   self.owner=get_user_model().objects.create_user(username='email-owner',email='owner@example.test')
   self.staff=get_user_model().objects.create_user(username='email-staff',email='staff@example.test')

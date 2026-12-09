@@ -14,6 +14,11 @@ class Result:
 
 class DomainConnection:
     # Existing domain operations participate in the SAME Django transaction.
+    def executemany(self,sql,params):
+        with connection.cursor() as cursor:
+            cursor.executemany(sql.replace('?','%s'),params)
+        return Result([])
+
     def execute(self,sql,params=()):
         with connection.cursor() as cursor:
             if connection.vendor=='sqlite':sql=sql.replace(' FOR UPDATE','')
