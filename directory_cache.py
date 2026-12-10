@@ -1,6 +1,6 @@
 """Bounded process-local cache for published directory data only, never identities."""
 from collections import OrderedDict
-from copy import deepcopy
+import json
 import hashlib
 from pathlib import Path
 import threading
@@ -35,14 +35,18 @@ def snapshot(kind, source, version, load):
         if saved is None or saved[0] <= now:
             # Serialize the first load so concurrent requests don't fetch the
             # entire directory at once. Failed loads are never cached.
-            saved = now + TTL, load()
+            # Published directory snapshots contain JSON data only. Store the
+            # compact serialized form once, rather than retaining a large graph
+            # and walking every Python object with deepcopy on every request.
+            # Decode below still gives each search fully independent annotations.
+            saved = now + TTL, json.dumps(load(), ensure_ascii=False, separators=(',', ':'))
             _values[key] = saved
         _values.move_to_end(key)
         while len(_values) > LIMIT:
             _values.popitem(last=False)
         value = saved[1]
     # Search adds annotations. Never let one search mutate another's data.
-    return deepcopy(value)
+    return json.loads(value)
 
 
 def clear():

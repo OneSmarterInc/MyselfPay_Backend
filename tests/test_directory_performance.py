@@ -148,3 +148,31 @@ class DirectoryCompressionTests(unittest.TestCase):
             self.assertEqual(result.get('Content-Encoding') == 'gzip', compressed)
             self.assertEqual(result['Cache-Control'], 'private, no-store')
             self.assertEqual(gzip.decompress(result.content) if compressed else result.content, body)
+
+
+class SerializedSnapshotTests(unittest.TestCase):
+    def tearDown(self):
+        directory_cache.clear()
+
+    def test_nested_results_remain_isolated_and_keep_exact_values(self):
+        source = {'entries': [{'name': 'Clínica', 'amount': 1490.85,
+                   'locations': [{'city': 'Cincinnati'}]}], 'enabled': True, 'missing': None}
+        first = directory_cache.snapshot('catalog', 'synthetic-json', 'v1', lambda: source)
+        first['entries'][0]['locations'][0]['city'] = 'Changed'
+        second = directory_cache.snapshot('catalog', 'synthetic-json', 'v1', lambda: self.fail('loaded twice'))
+        self.assertEqual(second, source)
+        self.assertIsNot(first['entries'], second['entries'])
+        self.assertIsNot(first['entries'][0]['locations'], second['entries'][0]['locations'])
+
+    def test_versions_and_clear_never_reuse_stale_prices(self):
+        load = lambda: {'entries': [{'price': '$100'}]}
+        self.assertEqual(directory_cache.snapshot('catalog', 'synthetic-version', 'v1', load)['entries'][0]['price'], '$100')
+        fresh = lambda: {'entries': [{'price': '$250'}]}
+        self.assertEqual(directory_cache.snapshot('catalog', 'synthetic-version', 'v2', fresh)['entries'][0]['price'], '$250')
+        directory_cache.clear()
+        self.assertEqual(directory_cache.snapshot('catalog', 'synthetic-version', 'v1', fresh)['entries'][0]['price'], '$250')
+
+    def test_failed_load_can_be_retried(self):
+        with self.assertRaises(ValueError):
+            directory_cache.snapshot('catalog', 'synthetic-error', 'v1', lambda: (_ for _ in ()).throw(ValueError('unavailable')))
+        self.assertEqual(directory_cache.snapshot('catalog', 'synthetic-error', 'v1', lambda: {'ok': True}), {'ok': True})
