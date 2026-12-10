@@ -3,6 +3,7 @@
 The previous batch is kept, so a bad approval can be rolled back with core.publish(previous_batch).
 """
 import json
+from contextlib import nullcontext
 import re
 import time
 import uuid
@@ -58,11 +59,11 @@ def reject(path, ident, by):
                   new=f"{sub['exam']} ${sub['amount_cents'] / 100:g} ({sub['contrast']})")
 
 
-def approve(path, ident, by):
+def approve(path, ident, by, *, _db=None):
     """Mark approved and publish a new batch holding the price. Returns the new and previous batch ids."""
     if not by.strip():
         raise PriceError('Reviewer name is required.')
-    with core.connect(path) as db:
+    with (nullcontext(_db) if _db is not None else core.connect(path)) as db:
         sub = db.execute("SELECT * FROM center_price_submissions WHERE id=? AND status='pending'", (ident,)).fetchone()
         if not sub:
             raise PriceError('No pending submission with that id.')
@@ -131,3 +132,32 @@ def approve(path, ident, by):
                   old='; '.join(replaced_prices) or 'no earlier price', new=f"{sub['exam']} ${sub['amount_cents'] / 100:g} ({contrast})",
                   detail={'batch': batch, 'previous_batch': active})
     return {'batch': batch, 'previous_batch': active}
+
+
+def approve_all(path, entry_key, identifiers, by):
+    """Confirm exactly the displayed center prices in one publication transaction."""
+    ids=list(dict.fromkeys(identifiers))
+    if not by.strip() or not entry_key or not ids or len(ids)>200:
+        raise PriceError('Select the displayed prices for one center.')
+    with core.connect(path) as db:
+        if isinstance(db,__import__('sqlite3').Connection):
+            db.execute('BEGIN IMMEDIATE')
+        else:
+            db.execute("SELECT value FROM settings WHERE key='active_batch' FOR UPDATE")
+            db.execute("SELECT value FROM settings WHERE key='directory-source' FOR UPDATE")
+        marks=','.join('?' for _ in ids)
+        rows=db.execute("SELECT id,entry_key,status FROM center_price_submissions WHERE id IN ("+marks+")",tuple(ids)).fetchall()
+        if len(rows)!=len(ids) or any(row['entry_key']!=entry_key or row['status']!='pending' for row in rows):
+            raise PriceError('These prices have changed. Refresh and review them again.')
+        for ident in ids:
+            approve(path,ident,by,_db=db)
+    return len(ids)
+
+
+def group_prices(items):
+    groups={}
+    for item in items:
+        group=groups.setdefault(item['entry_key'],dict(entry_key=item['entry_key'],center=item['center'],prices=[],pending=[]))
+        group['prices'].append(item)
+        if item['status']=='pending':group['pending'].append(item)
+    return list(groups.values())

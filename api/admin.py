@@ -125,6 +125,9 @@ class SelfPayAdminSite(AdminSite):
                 if action == 'approve':
                     center_price_apply.approve(db, ident, by)
                     messages.success(request, 'Approved. The price is now live in the app.')
+                elif action == 'approve_all':
+                    count=center_price_apply.approve_all(db,request.POST.get('entry_key',''),request.POST.getlist('ids'),by)
+                    messages.success(request,f'Confirmed {count} prices. The prices are now live in the app.')
                 elif action == 'reject':
                     center_price_apply.reject(db, ident, by)
                     messages.success(request, 'Rejected. Nothing changed in the app.')
@@ -135,6 +138,7 @@ class SelfPayAdminSite(AdminSite):
             return redirect('admin:center_prices')
         status = request.GET.get('status') if request.GET.get('status') in ('approved', 'rejected') else 'pending'
         context = {**self.each_context(request), 'title': 'Center prices', 'status': status, 'items': center_price_apply.pending(db, status)}
+        context['centers']=center_price_apply.group_prices(context['items'])
         return TemplateResponse(request, 'admin/center_prices.html', context)
 
     def requests_view(self, request):
