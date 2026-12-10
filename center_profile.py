@@ -9,7 +9,7 @@ import center_contact
 import center_portal
 import core
 
-FIELDS = {'address': 'Address', 'website': 'Website', 'zip': 'ZIP code', 'state': 'State'}
+FIELDS = {'name': 'Center name', 'address': 'Address', 'website': 'Website', 'zip': 'ZIP code', 'state': 'State'}
 HOUR_LIMIT = 20
 
 
@@ -19,6 +19,10 @@ class ProfileError(ValueError):
 
 def clean(field, value):
     value = ' '.join(str(value).split())
+    if field == 'name':
+        if not 2 <= len(value) <= 180 or not any(ch.isalpha() for ch in value):
+            raise booking.BookingError('Enter a center name between 2 and 180 characters.')
+        return value
     if field == 'state':
         import geo
         options={geo.lookup(name)[0]['state'] for name in geo.state_choices()}
@@ -114,7 +118,9 @@ def approve(path, ident, by):
         if not entry:
             raise ProfileError('This listing is not in the published directory.')
         payload = json.loads(entry['payload'])
-        if row['field'] == 'website':
+        if row['field'] == 'name':
+            payload['name'] = clean('name',row['value'])
+        elif row['field'] == 'website':
             payload['source'] = row['value']
         elif row['field'] == 'state':
             apply_state(payload,clean('state',row['value']))
@@ -127,6 +133,13 @@ def approve(path, ident, by):
             if match:apply_zip(payload,match[1])
         batch, previous = center_contact._clone_batch(db, 'profile-' + ident, {row['entry_key']: payload},
                                                        {'center_profile': row['field'], 'approved_by': by.strip(), 'entry': row['entry_key']})
+        if row['field']=='name':
+            exists=db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='center_pro_center'").fetchone() if isinstance(db,__import__('sqlite3').Connection) else db.execute("SELECT to_regclass('center_pro_center') AS name").fetchone()
+            if exists and exists['name']:
+                db.execute('UPDATE center_pro_center SET name=? WHERE directory_key=?',(payload['name'],row['entry_key']))
+            for offer_row in db.execute('SELECT id,payload FROM offers WHERE batch_id=? AND entry_key=?',(batch,row['entry_key'])).fetchall():
+                offer=json.loads(offer_row['payload']);offer['entry_name']=payload['name']
+                db.execute('UPDATE offers SET payload=? WHERE batch_id=? AND id=?',(core.canonical(offer),batch,offer_row['id']))
         if row['field']=='state':
             for offer_row in db.execute('SELECT id,payload FROM offers WHERE batch_id=? AND entry_key=?',(batch,row['entry_key'])).fetchall():
                 offer=json.loads(offer_row['payload']);offer.update(locations=payload['locations'],region=payload['area'])

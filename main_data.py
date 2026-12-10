@@ -194,7 +194,7 @@ def sync_approved_edits(db, edits, report):
     """Persist approved profile/contact edits within the caller's publication transaction."""
     selected = report.get('center_profile') or report.get('center_contact')
     if report.get('center_default_email'): selected = 'email'
-    columns = {'address':'center_address','website':'center_website','zip':'center_zip',
+    columns = {'name':'center_name','address':'center_address','website':'center_website','zip':'center_zip',
                'state':'center_state','phone':'center_phone_no','email':'center_email'}
     for key, payload in edits.items():
         raw = db.execute('SELECT * FROM myselfpay_main_data WHERE entry_key=?',(key,)).fetchone()
@@ -251,7 +251,7 @@ def reconcile_approved_profiles(path, *, apply=False):
             if target:latest[(target,raw['field'])]=dict(raw)
             else:unresolved+=1
         edits={};fields=defaultdict(list)
-        mapping={'website':'center_website','address':'center_address','zip':'center_zip','state':'center_state'}
+        mapping={'name':'center_name','website':'center_website','address':'center_address','zip':'center_zip','state':'center_state'}
         for (key,field),request in sorted(latest.items(),key=lambda x:(x[1]['decided'],x[1]['id'])):
             if field not in mapping or key not in current:continue
             main=db.execute('SELECT * FROM myselfpay_main_data WHERE entry_key=?',(key,)).fetchone()
@@ -262,7 +262,8 @@ def reconcile_approved_profiles(path, *, apply=False):
             if field=='state':snapshot=snapshot[-2:]
             if actual==request['value'] and snapshot==request['value']:continue
             payload=edits.setdefault(key,dict(current[key]));value=center_profile.clean(field,request['value'])
-            if field=='website':payload['source']=value
+            if field=='name':payload['name']=value
+            elif field=='website':payload['source']=value
             elif field=='zip':center_profile.apply_zip(payload,value)
             elif field=='state':center_profile.apply_state(payload,value)
             else:
