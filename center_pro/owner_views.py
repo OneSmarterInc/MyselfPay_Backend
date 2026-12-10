@@ -213,7 +213,7 @@ class CenterCHROfferView(OwnerView):
             offer=json.loads(item['payload']);offer['amount']=item['amount_cents']/100 if item['amount_cents'] is not None else None
             offers.append(offer)
         offers.sort(key=lambda o:(o.get('mod')!='MRI',o.get('contrast')!='without',o.get('amount') is None,str(o.get('id',''))))
-        return Response({'entry':entry,'offer':offers[0] if offers else None})
+        return Response({'entry':entry,'offer':offers[0] if offers else None,'offers':offers})
 
 
 class CenterCHRComparisonView(OwnerView):
