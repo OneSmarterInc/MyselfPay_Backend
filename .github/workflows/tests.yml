@@ -33,6 +33,8 @@ jobs:
         run: python -m unittest discover -v
       - name: Django admin and mailer regression tests
         run: python manage.py test api.admin_regression api.mailer_regression --noinput -v 2
+      - name: Center Pro tests (Django runner)
+        run: python manage.py test center_pro --noinput -v 2
       - name: Real PostgreSQL HTTP, account and booking integration tests
         env:
           API_TEST_DATABASE_URL: postgresql://selfpay:isolated-ci-password@127.0.0.1:5432/selfpay_test?sslmode=disable

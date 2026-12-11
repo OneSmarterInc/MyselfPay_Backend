@@ -61,7 +61,9 @@ class ApprovalPerformanceTests(unittest.TestCase):
             with patch('core.connect',return_value=connection):rows=module.pending(self.path)
             self.assertEqual(len(rows),100)
             self.assertTrue(all(row['center'].startswith('Center ') for row in rows))
-            self.assertEqual(len([sql for sql in statements if sql.startswith('SELECT')]),2)
+            selects=[sql for sql in statements if sql.startswith('SELECT')]
+            self.assertEqual(len([sql for sql in selects if 'JOIN entries' in sql]),1)
+            self.assertLessEqual(len(selects),3)  # the join plus the active-batch lookup, never one per row
             self.assertTrue(all('entry_payload' not in row for row in rows))
 
     def test_failed_incremental_rebuild_rolls_back_publication(self):

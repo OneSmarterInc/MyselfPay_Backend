@@ -33,23 +33,16 @@ class SupportRoutingTests(unittest.TestCase):
         self.assertNotEqual(options['delivery'], 'unavailable')
 
     @patch.dict(os.environ, {'SECURE_MAIL_ENABLED': 'true'})
-    def test_secure_support_request_is_durable_idempotent_and_approved_after_otp(self):
+    def test_support_request_is_durable_idempotent_and_approved_after_otp(self):
         self.center()
         with patch('booking_mail.send_message') as direct_mail:
             item = self.fixture.create({**self.fixture.data, 'recipient': 'attacker@example.test'})
             self.assertEqual(self.fixture.create()['id'], item['id'])
             self.assertEqual(item['notification_target'], 'support')
-            self.assertEqual(item['delivery'], 'queued')
-            with patch('booking_chat.signed_request', return_value={
-                'id': '14b33126-1003-4d8a-9119-69b1dfbfaaaf', 'provider_notification': 'queued'
-            }) as handoff:
-                self.assertTrue(booking_chat.dispatch(self.fixture.db, item['id']))
-            data = handoff.call_args.args[0]
-            self.assertEqual(data['delivery_mode'], 'provider_only')
-            self.assertEqual(len(data['participants']), 1)
-            self.assertEqual(data['participants'][0]['email'], 'patientcare@onesmarterhealthweb.com')
-            self.assertIn('Support follow-up', data['body'])
-            self.assertIn('Synthetic no-contact center', data['body'])
+            self.assertEqual(item['delivery'], 'suppressed')
+            with patch('booking_chat.signed_request') as handoff:
+                self.assertFalse(booking_chat.dispatch(self.fixture.db, item['id']))
+            handoff.assert_not_called()
             direct_mail.assert_not_called()
         session = self.fixture.authorize_clinic(item)
         booking.clinic_details(self.fixture.db, item['id'], session, 'scheduled', {'preferred_index':0})
