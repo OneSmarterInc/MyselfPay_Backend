@@ -568,7 +568,8 @@ class AuditStoreTests(unittest.TestCase):
         self.assertEqual(sorted(x['what'] for x in feed), ['Price approved by MySelfPay', 'Prices sent to publish', 'Signed in'])
         self.assertTrue(all(not ({'ip', 'actor', 'user_agent'} & set(x)) for x in feed))
         self.assertNotIn('vikram', json.dumps(feed))
-        self.assertNotIn('999', json.dumps(feed))
+        # Match the other center's price, not any digits: timestamps can contain 999.
+        self.assertNotIn('$999', json.dumps(feed))
 
     def test_proxy_count_decides_which_address_is_trusted(self):
         a = self.audit
