@@ -431,7 +431,10 @@ class CenterProfileTests(unittest.TestCase):
         with self.assertRaises(booking.BookingError):
             center_profile.submit(self.db, token, csrf, 'clinic-1', 'address', 'abc')
         with self.assertRaises(booking.BookingError):
-            center_profile.submit(self.db, token, csrf, 'clinic-1', 'name', 'Other Name')
+            center_profile.submit(self.db, token, csrf, 'clinic-1', 'name', 'A')
+        # Name changes are allowed since Dec 10; they wait for admin review.
+        saved = center_profile.submit(self.db, token, csrf, 'clinic-1', 'name', 'Other Name')['saved']
+        self.assertEqual((saved['field'], saved['status']), ('name', 'pending'))
         with self.assertRaises(booking.BookingError):
             center_profile.submit(self.db, token, csrf, 'not-mine', 'address', '12 Main Street, Dayton, OH 45402')
         with self.assertRaises(booking.BookingError):
