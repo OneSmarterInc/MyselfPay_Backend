@@ -36,6 +36,8 @@ def deliver(path, ident):
     with booking.connection(path, write=True) as con:
         row = booking.get_row(con, ident, lock=True)
         payload = booking.unpack(row)
+        if payload.get('delivery_route') == 'app_review':
+            return False  # App Store review requests never reach a center.
         if booking_chat.enabled() and payload.get('delivery_route') != 'center_email':
             return False  # Preserve delivery of historical Secure Mail requests.
         if mode(booking.delivery_address(payload)) != 'enabled' or row['link_expires'] <= now or row['status'] in booking.TERMINAL:
