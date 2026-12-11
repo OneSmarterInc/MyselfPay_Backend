@@ -217,7 +217,7 @@ class DirectorySummaryView(ResourceView):
 
     def get(self, request):
         data = core.catalog_metadata(database(), include_locations=False)
-        return Response({'listing_count': data['entry_count'], 'state_count': data['state_count'], 'spatial_api_version': 1, 'spatial_ready': data['spatial_ready'], 'account_zip_enabled': True})
+        return Response({'listing_count': data['entry_count'], 'state_count': data['state_count'], 'as_of': data['as_of'], 'spatial_api_version': 1, 'spatial_ready': data['spatial_ready'], 'account_zip_enabled': True})
 
 
 class AuthenticationView(ResourceView):

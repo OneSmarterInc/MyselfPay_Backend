@@ -52,7 +52,13 @@ class DirectoryReadTests(unittest.TestCase):
         with core.connect(self.path) as db:
             db.execute('INSERT INTO settings VALUES(?,?)', ('spatial-ready:' + self.batch, 'yes'))
         self.assertTrue(core.catalog_metadata(self.path)['spatial_ready'])
-        self.assertEqual(core.directory_summary(self.path), {'listing_count': 2, 'state_count': 2})
+        self.assertEqual(core.directory_summary(self.path), {'listing_count': 2, 'state_count': 2, 'as_of': None})
+
+    def test_summary_reports_the_date_the_active_batch_was_built(self):
+        with core.connect(self.path) as db:
+            db.execute('UPDATE batches SET created=? WHERE id=?', (1796993400, self.batch))
+        directory_cache.clear()
+        self.assertEqual(core.directory_summary(self.path)['as_of'], '2026-12-11T12:50:00Z')
 
     def test_large_source_evidence_is_removed_before_transfer(self):
         with core.connect(self.path) as db:

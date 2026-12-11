@@ -190,7 +190,7 @@ def publish(batch,path=DB):
 def directory_summary(path=DB):
     """Public counts only; no sessions or personal records are read."""
     metadata = catalog_metadata(path, include_locations=False)
-    return {'listing_count': metadata['entry_count'], 'state_count': metadata['state_count']}
+    return {'listing_count': metadata['entry_count'], 'state_count': metadata['state_count'], 'as_of': metadata['as_of']}
 
 
 def catalog_metadata(path=DB, *, include_locations=True):
@@ -221,7 +221,12 @@ def catalog_metadata(path=DB, *, include_locations=True):
             ep, ev = visible_sql('e.payload')
             op, ov = visible_sql('o.payload')
             count = db.execute('SELECT COUNT(*) AS n FROM offers o JOIN entries e ON e.batch_id=o.batch_id AND e.entry_key=o.entry_key WHERE o.batch_id=? AND '+ep+' AND '+op, (batch, *ev, *ov)).fetchone()['n']
-            return {'version': batch, 'entry_count': len(rows), 'offer_count': count,
+            created = db.execute('SELECT created FROM batches WHERE id=?', (batch,)).fetchone()
+            as_of = None
+            if created and created['created'] and created['created'] > 0:
+                from datetime import datetime, timezone
+                as_of = datetime.fromtimestamp(created['created'], timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+            return {'version': batch, 'entry_count': len(rows), 'offer_count': count, 'as_of': as_of,
                     'locations': [label for label, city in location_choices(entries)] if include_locations else [],
                     'state_count': len(states & valid)}
         result = snapshot('metadata' if include_locations else 'summary', source_key(path), batch, load)
