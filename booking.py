@@ -28,6 +28,7 @@ import core
 import booking_mail
 import booking_delivery
 import booking_chat
+import review_access
 import contextvars
 
 CLOSED_QUEUE: contextvars.ContextVar = contextvars.ContextVar('closed_queue', default=None)
@@ -480,7 +481,9 @@ def create(path: Any, owner: str, data: dict, base_url: str, *, account_contact:
             validated=validate({**data,'timezone':latest_schedule['timezone']},latest_schedule['working_hours'])
         recipient = request_recipient(center)
         inbox = verified_inbox(con, recipient) if center_email_is_listing(center, recipient) and not center.get('default_email_managed') else ''
-        if not booking_chat.enabled() and booking_delivery.mode(inbox or recipient) == 'unavailable':
+        # App Store review accounts are fictional: save their requests, never route them to a center.
+        app_review = validated['phone'] in review_access.PHONES
+        if not app_review and not booking_chat.enabled() and booking_delivery.mode(inbox or recipient) == 'unavailable':
             raise BookingError('Online booking email is not enabled for this center. Please contact the facility directly.', 503)
         price_text = price_snapshot(con, center_key, offer_id, validated['service'])
         open_rows = con.execute("SELECT payload FROM booking_requests WHERE owner_hash=? AND status IN ('requested','voicemail') AND link_expires>?",
@@ -493,7 +496,7 @@ def create(path: Any, owner: str, data: dict, base_url: str, *, account_contact:
         ident = 'MSP-' + secrets.token_hex(8).upper()
         patient_token, clinic_token = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         payload = {**validated, 'clinic_id': center_key, 'clinic_name': center['name'],
-                   'delivery_route': 'center_secure_mail' if booking_chat.enabled() else 'center_email',
+                   'delivery_route': 'app_review' if app_review else 'center_secure_mail' if booking_chat.enabled() else 'center_email',
                    'reply_phone': validated['phone'],
                    'price_text': price_text,
                    'location': center.get('area', ''), 'recipient': recipient, 'inbox': inbox,
@@ -503,7 +506,7 @@ def create(path: Any, owner: str, data: dict, base_url: str, *, account_contact:
                    'patient_token': patient_token, 'clinic_token': clinic_token,
                    'clinic_url': f'{base_url}/#clinic/{ident}/{clinic_token}'}
         # Only server catalog values may become clinic routing destinations.
-        if not booking_chat.enabled() and not booking_delivery.enabled():
+        if not app_review and not booking_chat.enabled() and not booking_delivery.enabled():
             suppress(notification(payload, ident))
         con.execute('''INSERT INTO booking_requests
             (id,owner_hash,idempotency_hash,input_hash,payload,patient_hash,clinic_hash,
@@ -515,14 +518,15 @@ def create(path: Any, owner: str, data: dict, base_url: str, *, account_contact:
                           (owner_hash, key_hash)).fetchone()
         if row['input_hash'] != input_hash:
             raise BookingError('This submission key was already used for different details.', 409)
-        con.execute('INSERT INTO center_request_routes(request_id,clinic_id,email_hash) VALUES(?,?,?) ON CONFLICT(request_id) DO NOTHING',
-                    (row['id'], center_key, digest(payload['recipient'].strip().lower())))
-        if booking_chat.enabled():
-            booking_chat.enqueue(con, row)
-        elif booking_delivery.enabled():
-            booking_delivery.enqueue(con, row['id'])
+        if not app_review:
+            con.execute('INSERT INTO center_request_routes(request_id,clinic_id,email_hash) VALUES(?,?,?) ON CONFLICT(request_id) DO NOTHING',
+                        (row['id'], center_key, digest(payload['recipient'].strip().lower())))
+            if booking_chat.enabled():
+                booking_chat.enqueue(con, row)
+            elif booking_delivery.enabled():
+                booking_delivery.enqueue(con, row['id'])
     # SMTP runs after the booking and outbox commit, never inside the write lock.
-    if not booking_chat.enabled() and booking_delivery.enabled():
+    if not app_review and not booking_chat.enabled() and booking_delivery.enabled():
         booking_delivery.deliver(path, row['id'])
     with connection(path) as con:
         return receipt(get_row(con, row['id']), con)
